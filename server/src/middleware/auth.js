@@ -2,6 +2,11 @@
 const { sha256, HttpError } = require('../shared/utils');
 const settings = require('../shared/services/settings');
 const { DEFAULT_CLUB_ID } = require('../shared/services/tenant');
+const env = require('../config/env');
+const demo = require('../shared/services/demo');
+const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+const DEMO_WRITES_ALLOWED = ['/api/auth/logout'];
+const DEMO_READ_ONLY = 'This is a demo account. You can look around, but changes are not saved.';
 
 // A user who must change a temporary password may only call these.
 const MAX_SESSION_HOURS = 24; // a stolen token stops working within a day at most
@@ -29,7 +34,13 @@ async function auth(req, res, next) {
     if (tooOld || Date.now() - new Date(r.last_seen_at).getTime() > idleMinutes * 60000) { await query('UPDATE sessions SET revoked_at=now() WHERE id=$1', [r.sid]); return next(); }
     query('UPDATE sessions SET last_seen_at=now() WHERE id=$1', [r.sid])
       .catch(error => console.error('Session activity update failed:', error.message));
-    req.user = { id: r.id, role: r.role, email: r.email, mobile: r.mobile, sessionId: r.sid, clubId: r.club_id, mustChangePassword: r.must_change_password };
+    const isDemo = r.role !== 'super_admin' && demo.isDemoEmail(r.email);
+    if (isDemo && !env.demoAccounts) return next(); // demo switched off: its sessions no longer work
+    req.user = { id: r.id, role: r.role, email: r.email, mobile: r.mobile, sessionId: r.sid, clubId: r.club_id, mustChangePassword: r.must_change_password, demo: isDemo };
+    if (isDemo) { // demo accounts are read-only, and never see backups
+      const path = req.originalUrl.split('?')[0];
+      if ((!READ_METHODS.has(req.method) && !DEMO_WRITES_ALLOWED.includes(path)) || /\/backups(\/|$)/.test(path)) return next(new HttpError(403, DEMO_READ_ONLY, 'DEMO_READ_ONLY'));
+    }
     if (r.must_change_password && !ALLOWED_WHEN_MUST_CHANGE.includes(req.originalUrl.split('?')[0])) {
       return next(new HttpError(403, 'Please set a new password first.', 'PASSWORD_CHANGE_REQUIRED'));
     }

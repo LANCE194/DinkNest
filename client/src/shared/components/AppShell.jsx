@@ -11,6 +11,9 @@ import { useLiveStatus, useRealtime } from '../hooks/useRealtime';
 import { usePrefs } from '../hooks/usePrefs';
 import { useToast } from './Toast';
 import { playNotificationSound, unlockNotificationSound } from '../lib/notificationSound';
+import { useApi } from '../hooks/useApi';
+import { apiUrl } from '../lib/api';
+import { applyClubTheme } from '../lib/clubTheme';
 const ROLE_LABEL = { super_admin: 'Super Admin', admin: 'Admin', staff: 'Staff', coach_referee: 'Coach / Referee', player: 'Player' };
 const NOTIFICATION_TARGETS = {
   booking: ['my-schedule', 'bookings', 'book-court'],
@@ -30,6 +33,11 @@ export default function AppShell({ role, base, items }) {
   const { user, signOut } = useSession(); const nav = useNavigate(); const location = useLocation(); const clock = useClock(); const live = useLiveStatus(); const { large, setLarge, lang, setLang, t } = usePrefs(); const toast = useToast();
   const [help, setHelp] = useState(false), [bell, setBell] = useState(false), [more, setMore] = useState(false), [collapsed, setCollapsed] = useState(false), [soundEnabled, setSoundEnabled] = useState(true); const { unread, clear } = useUnread();
   const soundKey = `dn_notification_sound_${user?.id || 'user'}`;
+  // The club's deployed Site Designer look, worn on every screen of this club's portals (the Super Admin keeps DinkNest).
+  const clubLook = useApi('/api/site/app-theme', null, { enabled: role !== 'super_admin', events: ['site.deployed'] });
+  const look = role !== 'super_admin' && clubLook.data?.active ? clubLook.data : null;
+  const lookKey = look ? JSON.stringify(look) : '';
+  useEffect(() => (lookKey ? applyClubTheme(JSON.parse(lookKey)) : undefined), [lookKey]); // re-applied only when the design really changes
   const to = i => `${base}${i.path ? '/' + i.path : ''}`.replace(/\/$/, '') || '/';
   useEffect(() => { setSoundEnabled(localStorage.getItem(soundKey) !== 'off'); }, [soundKey]);
   useEffect(() => {
@@ -74,7 +82,8 @@ export default function AppShell({ role, base, items }) {
   const LiveDot = () => <span className="inline-flex items-center gap-1 text-xs muted" role="status">{live.status === 'live' ? <Wifi className="live-indicator rounded-full" size={14} aria-hidden="true" /> : <WifiOff size={14} aria-hidden="true" />}{live.status === 'live' ? 'Live' : live.status === 'polling' ? 'Polling' : 'Reconnecting'}{live.lastAt && <span className="hidden sm:inline"> - Last updated {live.lastAt.toLocaleTimeString('en-PH', { timeZone: 'Asia/Manila', hour12: true })}</span>}</span>;
   return <div className="app-shell min-h-screen flex flex-col">
     <header className="app-topbar sticky top-0 z-40 surface border-b line pt-[env(safe-area-inset-top)]">    <div className="flex flex-wrap items-center gap-2 px-3 py-2 md:flex-nowrap md:px-6 md:py-0 md:min-h-[68px]">
-      <span className="site-brand-lockup mr-1"><img src="/brand/dinknest-wordmark-light.png" alt="DinkNest" className="brand-logo brand-logo--sm" /></span>
+      {look ? <span className="site-brand-lockup club-brand-lockup mr-1">{look.logo && <img src={apiUrl(`/api/files/${look.logo}`)} alt="" className="club-brand-logo" />}<span className="club-brand-name">{look.brand?.name}</span></span>
+        : <span className="site-brand-lockup mr-1"><img src="/brand/dinknest-wordmark-light.png" alt="DinkNest" className="brand-logo brand-logo--sm" /></span>}
     <div className="topbar-clock text-[10px] leading-tight sm:text-sm" aria-label="Server time in Manila"><div>{clock.date}</div><div className="font-semibold">{clock.time} {clock.tz}</div></div>
       <div className="hidden flex-1 md:block" />
       <div className="flex w-full items-center gap-2 md:w-auto md:contents">
@@ -89,6 +98,7 @@ export default function AppShell({ role, base, items }) {
       <button type="button" onClick={() => setHelp(true)} className="toolbar-icon-button min-h-tap min-w-tap inline-flex items-center justify-center" aria-label={t('Help')}><HelpCircle aria-hidden="true" /><span className="sr-only">{t('Help')}</span></button>
       </div>
     </div></header>
+    {user?.demo && <div className="demo-banner" role="status"><span><strong>Demo account:</strong> changes are not saved.</span><button type="button" className="demo-banner-exit" onClick={logout}>Leave demo</button></div>}
     <div className="flex flex-1">
       <aside className={`app-sidebar hidden md:flex flex-col surface border-r line ${collapsed ? 'w-[72px]' : 'w-64'} transition-all duration-base`} aria-label="Main menu">
       <div className={`sidebar-profile ${collapsed ? 'sidebar-profile--collapsed' : ''}`}>

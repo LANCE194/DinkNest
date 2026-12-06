@@ -42,6 +42,7 @@ async function main() {
   await migrate();                             // creates the database tables on first run (SQLite file or Turso), keeps them up to date after
   await siteSvc.ensureBase();
   if (env.seedDemo) { await seedDemo(); console.log('Demo accounts ready (password Demo1234).'); }
+  if (await require('./shared/services/demo').sync() === 'on') console.log('Visitor demo is on: /demo (read-only demo accounts).');
   const synced = await ensureSyncedOnce();       // applies SUPER_ADMIN_EMAIL + SUPER_ADMIN_INITIAL_PASSWORD when they are new or changed
   if (synced.action === 'created' || synced.action === 'updated') console.log(`Super Admin login ${synced.action} from .env: ${synced.email}`);
   const sa = synced.action === 'skipped' ? await ensureSuperAdmin() : { created: false }; // no usable password in .env: old bootstrap (prints a one-time password)

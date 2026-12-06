@@ -8,6 +8,7 @@ const TEMPLATES = ['classic', 'sporty', 'minimal'];
 const PAGE_KEYS = ['courts', 'schedule', 'events', 'tournaments', 'about'];
 const SECTION_KINDS = ['hero', 'courts_rates', 'events', 'gallery', 'about_contact', 'testimonials', 'footer'];
 const FONTS = ['Poppins', 'Inter', 'Nunito', 'Montserrat', 'Source Sans 3'];
+const APP_CHOICES = { menu: ['dark', 'brand', 'light'], corners: ['square', 'rounded', 'soft'], density: ['comfortable', 'compact'] };
 const DEFAULT_CONFIG = {
   brand: {
     name: 'DinkNest',
@@ -26,6 +27,8 @@ const DEFAULT_CONFIG = {
     { id: 'about', kind: 'about_contact', visible: true, content: { title: 'Visit us', text: 'Come play with us.', address: '', phone: '', email: '', mapQuery: '' } },
     { id: 'footer', kind: 'footer', visible: true, content: { text: 'DinkNest', links: [] } },
   ],
+  // How the design is worn inside the app (dashboards and portals of the club).
+  app: { applyToApp: true, menu: 'dark', corners: 'rounded', density: 'comfortable' },
   social: { facebook: '', instagram: '', tiktok: '' }, seo: { title: 'DinkNest - Book. Play. Compete.', description: 'Pickleball court booking, tournaments and club membership.' },
 };
 function luminance(hex) { const c = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(v => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4))); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; }
@@ -105,6 +108,8 @@ function validate(input) {
     }
     return { id, kind: s.kind, visible: s.visible !== false, content };
   });
+  const appIn = input.app || {}; out.app = { applyToApp: appIn.applyToApp !== false };
+  for (const [k, list] of Object.entries(APP_CHOICES)) out.app[k] = list.includes(appIn[k]) ? appIn[k] : d.app[k];
   out.social = {}; for (const k of ['facebook', 'instagram', 'tiktok']) out.social[k] = url((input.social || {})[k]);
   const seoTitle = t((input.seo || {}).title, 70) || d.seo.title;
   out.seo = {
@@ -250,6 +255,7 @@ function summary(a, b) {
   if (a.sections.map(s => s.id).join() !== b.sections.map(s => s.id).join() && a.sections.length === b.sections.length) out.push('Sections reordered');
   if (JSON.stringify(a.pages || {}) !== JSON.stringify(b.pages || {})) out.push('Pages shown on the website changed');
   if (JSON.stringify(a.menu) !== JSON.stringify(b.menu)) out.push('Menu labels changed'); if (JSON.stringify(a.social) !== JSON.stringify(b.social)) out.push('Social links changed');
+  if (JSON.stringify({ ...DEFAULT_CONFIG.app, ...(a.app || {}) }) !== JSON.stringify({ ...DEFAULT_CONFIG.app, ...(b.app || {}) })) out.push('Dashboard look changed');
   if (JSON.stringify(a.banner) !== JSON.stringify(b.banner)) out.push('Announcement banner changed'); if (JSON.stringify(a.seo) !== JSON.stringify(b.seo)) out.push('SEO text changed');
   return out.length ? out : ['No visible changes'];
 }
@@ -406,6 +412,24 @@ async function suggestSlug(clubId, brandName) {
     try { await query('UPDATE clubs SET slug=$2, updated_at=now() WHERE id=$1', [clubId, candidate]); return; } catch (e) { if (e.code !== '23505') throw e; }
   }
 }
+/** The club's live (deployed) design, as worn inside the app. Inactive until a design is deployed, or when the owner turns it off. */
+async function appTheme(clubId) {
+  const tenantId = scope(clubId);
+  const { rows } = await query(`SELECT config_json, version_no FROM site_versions WHERE club_id=$1 AND status='live' AND created_by IS NOT NULL
+    ORDER BY deployed_at DESC LIMIT 1`, [tenantId]);
+  if (!rows[0] || !rows[0].config_json || !rows[0].config_json.theme) return { active: false };
+  const config = rows[0].config_json; const app = { ...DEFAULT_CONFIG.app, ...(config.app || {}) };
+  if (!app.applyToApp) return { active: false };
+  const { rows: clubs } = await query('SELECT name FROM clubs WHERE id=$1', [tenantId]);
+  const brand = withClubBrand(config, tenantId === DEFAULT_CLUB_ID ? 'DinkNest' : clubs[0] && clubs[0].name).brand;
+  return { active: true, version: rows[0].version_no, brand: { name: brand.name }, logo: config.logo || null, theme: config.theme, app };
+}
+/** A club's own verified domain: the club website (deployed design only), with the club marked so links stay on the domain. */
+async function domainSite(clubId) {
+  const { rows } = await query('SELECT slug FROM clubs WHERE id=$1', [scope(clubId)]);
+  if (!rows[0]) return mainSiteConfig();
+  return { ...(await clubSite(rows[0].slug)), club_domain: true };
+}
 /** The design a public page should use: ?site=<slug> for a club website link, otherwise the main website. */
 async function siteFor(req) {
   const slug = req.query && typeof req.query.site === 'string' ? req.query.site : '';
@@ -414,7 +438,7 @@ async function siteFor(req) {
   return mainSiteConfig();
 }
 module.exports = {
-  siteFor, mainSiteConfig, clubSite, clubLinks, setClubSlug, suggestSlug, slugify, PAGE_KEYS,
+  siteFor, mainSiteConfig, clubSite, appTheme, domainSite, APP_CHOICES, clubLinks, setClubSlug, suggestSlug, slugify, PAGE_KEYS,
   DEFAULT_CONFIG, TEMPLATES, FONTS, SECTION_KINDS, validate, publicConfig, currentDraft,
   superAdminDraft, saveSuperAdminDraft, discardSuperAdminDraft, makeSuperAdminPreview, publishSuperAdminDraft,
   saveDraft, submit, discardDraft, history, queue, review, deploy, rollback, setLaunch, launchStatus,

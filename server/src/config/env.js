@@ -47,6 +47,8 @@ module.exports = {
   superAdminIpAllowlist: (e.SUPER_ADMIN_IP_ALLOWLIST || '').split(',').map(s => s.trim()).filter(Boolean),
   totpIssuer: e.TOTP_ISSUER || 'DinkNest',
   seedDemo: e.SEED_DEMO_DATA === 'true',
+  // Visitor demo accounts (club owner, front desk, coach, player). They can look around but cannot change anything.
+  demoAccounts: e.DEMO_ACCOUNTS === 'true',
   skipBuild: e.SKIP_BUILD === 'true',
   smtp: { host: e.SMTP_HOST, port: Number(e.SMTP_PORT || 587), user: e.SMTP_USER, pass: e.SMTP_PASS, from: e.MAIL_FROM || 'DinkNest <no-reply@dinknest.local>' },
   sms: {

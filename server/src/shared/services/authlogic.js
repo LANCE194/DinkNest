@@ -132,5 +132,5 @@ async function takeSetup(t) {
 const finishSetup = async t => { await query(`UPDATE otp_codes SET used_at=now() WHERE code_hash=$1 AND purpose=$2`, [sha256(String(t || '')), SETUP_PURPOSE]); };
 const totpVerify = (secret, code) => { try { return verifySync({ secret, token: String(code || '').replace(/\s/g, ''), epochTolerance: 1 }).valid; } catch { return false; } };
 const totpNew = email => { const secret = generateSecret(); return { secret, uri: generateURI({ issuer: env.totpIssuer, label: email || 'super-admin', secret }) }; };
-const meInfo = async user => ({ id: user.id, role: user.role, name: (await profileName(user)).display, features: await feature.enabledMap(user.clubId || undefined), mustChangePassword: user.mustChangePassword, clubId: user.clubId });
+const meInfo = async user => ({ id: user.id, role: user.role, name: (await profileName(user)).display, features: await feature.enabledMap(user.clubId || undefined), mustChangePassword: user.mustChangePassword, clubId: user.clubId, demo: !!user.demo });
 module.exports = { checkPassword, openSession, changePassword, requestOtp, verifyOtp, passwordProblem, newSetupToken, takeSetup, finishSetup, totpVerify, totpNew, findUser, profileName, meInfo, FRIENDLY, cleanText };

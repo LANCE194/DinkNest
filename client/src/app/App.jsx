@@ -14,6 +14,7 @@ const AuthLayout = lazy(() => import('../portals/auth/layout/AuthLayout'));
 const PlayerLoginPage = lazy(() => import('../portals/auth/features/player-login/pages/PlayerLoginPage.jsx'));
 const ActivationPage = lazy(() => import('../portals/auth/features/activation/pages/ActivationPage.jsx'));
 const TeamAccessPage = lazy(() => import('../portals/auth/features/team-access/pages/TeamAccessPage.jsx'));
+const DemoPage = lazy(() => import('../portals/auth/features/demo/pages/DemoPage.jsx'));
 const SuperAdminLoginPage = lazy(() => import('../portals/auth/features/super-admin-login/pages/SuperAdminLoginPage.jsx'));
 function RealtimeSwitch() { const { features, user } = useSession(); useEffect(() => { realtime.enable(user ? features.realtime_updates !== false : true); }, [features.realtime_updates, user]); return null; }
 function NoIndex() { const l = useLocation(); useEffect(() => { const m = document.createElement('meta'); m.name = 'robots'; m.content = 'noindex,nofollow'; document.head.appendChild(m); return () => m.remove(); }, [l.pathname]); return null; }
@@ -21,7 +22,7 @@ export default function App() {
   return <BrowserRouter><PrefsProvider><ToastProvider><SessionProvider><RealtimeSwitch />
     <Suspense fallback={<div className="p-6"><Skeleton lines={5} /></div>}><Routes>
       <Route element={<AuthLayout />}>
-        <Route path="/player-login" element={<PlayerLoginPage />} /><Route path="/activate" element={<ActivationPage />} />
+        <Route path="/player-login" element={<PlayerLoginPage />} /><Route path="/demo" element={<DemoPage />} /><Route path="/activate" element={<ActivationPage />} />
         <Route path="/team-access" element={<><NoIndex /><TeamAccessPage /></>} />
         {SA_PATH && <Route path={`/${SA_PATH}`} element={<><NoIndex /><SuperAdminLoginPage /></>} />}
       </Route>

@@ -8,6 +8,7 @@ const tz = require('./config/timezone');
 const { auth, requireAuth } = require('./middleware/auth');
 const { resolveRequestClub, DEFAULT_CLUB_ID } = require('./shared/services/tenant');
 const rate = require('./middleware/rateLimit');
+const demo = require('./shared/services/demo');
 const { mountAll } = require('./modules/loader');
 const authlogic = require('./shared/services/authlogic');
 const sessions = require('./shared/services/session');
@@ -107,7 +108,14 @@ function createApp() {
   app.post('/api/auth/change-password', requireAuth, wrap(async (req, res) => { await authlogic.changePassword(req.user, req.body.currentPassword, req.body.newPassword, req); res.json({ ok: true }); }));
   app.get('/api/features', wrap(async (req, res) => res.json({ features: await feature.enabledMap(req.club && req.club.id) }))); // menus + public pages read this
   // Main website design: its own saved copy, never changed by deploying a club design. (A club on its own verified domain, in multi-club mode, gets its club design.)
-  app.get('/api/site/public', wrap(async (req, res) => res.json(req.club && req.club.id && req.club.id !== DEFAULT_CLUB_ID ? await siteSvc.publicConfig(req.club.id) : await siteSvc.mainSiteConfig())));
+  // On the club's own verified domain the home page is the club website (only the design the Super Admin deployed).
+  app.get('/api/site/public', wrap(async (req, res) => res.json(req.club && req.club.siteDomain ? await siteSvc.domainSite(req.club.id)
+    : req.club && req.club.id && req.club.id !== DEFAULT_CLUB_ID ? await siteSvc.publicConfig(req.club.id) : await siteSvc.mainSiteConfig())));
+  // The club's deployed design, worn inside the app too (dashboards and every portal of that club). Super Admin keeps DinkNest.
+  app.get('/api/site/app-theme', requireAuth, wrap(async (req, res) => res.json(req.user.role === 'super_admin' ? { active: false } : await siteSvc.appTheme(req.user.clubId))));
+  // Visitor demo: which demo accounts exist, and opening one (read-only, no password).
+  app.get('/api/demo', (req, res) => res.json(demo.status()));
+  app.post('/api/auth/demo', rate.login, wrap(async (req, res) => res.json(await demo.login(String((req.body && req.body.role) || ''), req))));
   // A club website by its link (/club/<slug>): only the design the Super Admin deployed.
   app.get('/api/site/club/:slug', wrap(async (req, res) => res.json(await siteSvc.clubSite(req.params.slug))));
   // notifications bell (core feature, every signed-in role)

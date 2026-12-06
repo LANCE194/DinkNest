@@ -45,8 +45,10 @@ async function resolveClubFromHost(input = '') {
   if (!env.multiClubEnabled) {
     // Single-club mode: any host is the one club (a new Vercel or custom hostname works without extra setup),
     // except a domain registered to a different club, which stays closed.
-    const { rows } = await query('SELECT club_id FROM club_domains WHERE lower(host)=lower($1) LIMIT 1', [host]);
-    return rows[0] && rows[0].club_id !== DEFAULT_CLUB_ID ? null : { ...DEFAULT_CLUB, host };
+    const { rows } = await query('SELECT club_id, verification_status, https_ready FROM club_domains WHERE lower(host)=lower($1) LIMIT 1', [host]);
+    if (rows[0] && rows[0].club_id !== DEFAULT_CLUB_ID) return null;
+    // A verified club domain opens the club website at its home page (siteDomain); other hosts show the main website.
+    return { ...DEFAULT_CLUB, host, siteDomain: !!rows[0] && rows[0].verification_status === 'verified' && Number(rows[0].https_ready) === 1 };
   }
   const generatedHost = clubSubdomainHostFromHost(host);
   if (generatedHost) {
@@ -58,6 +60,7 @@ async function resolveClubFromHost(input = '') {
     WHERE lower(d.host) = lower($1) AND c.status = 'active' AND d.verification_status = 'verified' AND d.https_ready = 1
     LIMIT 1`, [host]);
   const club = rows[0] || null;
+  if (club && club.id === DEFAULT_CLUB_ID) club.siteDomain = true;
   return club && (club.id === DEFAULT_CLUB_ID || env.multiClubEnabled) ? club : null;
 }
 

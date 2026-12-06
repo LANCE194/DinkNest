@@ -83,6 +83,7 @@ SUPER_ADMIN_EMAIL=you@example.com npm start
 | SUPER_ADMIN_IP_ALLOWLIST | optional comma separated IPs allowed to reach the Super Admin entrance |
 | SUPER_ADMIN_SECOND_FACTOR, TOTP_ISSUER | second factor settings (TOTP) |
 | SEED_DEMO_DATA | `true` creates demo accounts (development only, refused in production) |
+| DEMO_ACCOUNTS | `true` opens the visitor demo at `/demo` (read-only demo accounts, safe in production; see below) |
 | SMTP_* , MAIL_FROM | email delivery; when empty, non-OTP emails are printed to the console |
 | SMS_PROVIDER, TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER, TWILIO_MESSAGING_SERVICE_SID | optional Twilio SMS for player OTPs; SMS notifications also require the `sms_notifications` feature to be enabled |
 | SKIP_BUILD, DEV | do not auto-build the web app / run in dev mode |
@@ -100,6 +101,21 @@ Password for all: `Demo1234`
 | Invited player (no password yet) | invited@dinknest.test / 09171000003 | "First time here? Set up your account". The code goes by email when SMTP is configured, otherwise by SMS when Twilio is configured. In development with neither configured, the code is printed to the server console (`[otp stub]`); production requires a configured delivery channel. The code is never stored in plain text. |
 
 In production the only account that exists at the start is the pre-generated Super Admin.
+
+## Visitor demo (`DEMO_ACCOUNTS=true`, safe in production)
+
+Visitors open `/demo` (also "Try the demo" on the main website) and pick **Club owner (Admin)**, **Front desk (Staff)**, **Coach / Referee** or **Player**.
+
+- The demo accounts have no password anyone knows: they open only from the demo page.
+- They are **read-only**: the server refuses every change they try (`DEMO_READ_ONLY`), and they never see backups. A banner says "Demo account".
+- The first time, sample courts (only if the club has none), players, bookings, payments, two events and a tournament are added so every screen looks alive.
+- Set `DEMO_ACCOUNTS=false` for a real club: on the next start the demo accounts are suspended and signed out.
+
+## The club design across the whole app, and its own domain
+
+- In the **Site Designer** the owner picks the palette, fonts, logo and layout. Under **Dashboard look** the same design can dress the inside of the app (owner, front desk, coach and player screens): menu style (dark, main colour or light), corners and spacing. The **Website / Dashboard** switch previews both on desktop, laptop, tablet and phone.
+- Once the Super Admin deploys the design, the club website at `/club/<slug>` and every dashboard of that club change at once (live, no reload). The Super Admin console keeps the DinkNest look.
+- **Own domain:** the Super Admin adds it under Domains and verifies DNS and HTTPS (on Render, also add the domain under the service's Settings > Custom Domains). A verified domain opens the club website at its home page, and booking, sign-in and every dashboard work on it. Other addresses keep the main DinkNest website.
 
 ## Account creation chain
 Super Admin -> Admin -> Staff, Coach/Referee, Player. Enforced on the server and logged: an account can only be created by the role directly above it. No role can create its own level or higher. When creating an Admin, Staff, Coach/Referee or Player account, the creator sets its permanent password; the new account can sign in immediately. Password resets still follow the same role chain and issue a one-time password that must be changed at next login. Disabling or suspending an account revokes **all** its sessions at once.
