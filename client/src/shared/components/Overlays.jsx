@@ -25,9 +25,9 @@ export function WelcomeTour({ role }) {
       <div className="mt-5 flex justify-between gap-2"><Button variant="ghost" onClick={done}>Skip</Button><Button onClick={() => (last ? done() : setI(i + 1))}>{last ? 'Got it' : 'Next'}</Button></div></Card></div>;
 }
 export function NotificationsDrawer({ open, onClose, onRead, onNotificationClick, soundEnabled, onSoundChange }) {
-  const { data, loading, reload } = useApi('/api/notifications', null, { events: ['notification.new'], enabled: open });
+  const { data, loading, refresh } = useApi('/api/notifications', null, { events: ['notification.new'], enabled: open });
   const items = (data?.items || []).filter(n => n.kind !== 'otp');
-  useEffect(() => { if (open && data?.unread) api.post('/api/notifications/read').then(onRead).catch(() => {}); }, [open, data?.unread]); // eslint-disable-line
+  useEffect(() => { if (open && data?.unread) api.post('/api/notifications/read').then(() => { onRead(); refresh(); }).catch(() => {}); }, [open, data?.unread]); // eslint-disable-line
   return <Drawer open={open} onClose={onClose} title="Notifications">
     <FormField type="checkbox" label="Play a sound for new notifications" helper="Browsers may require your first interaction with the app before sound can play." value={soundEnabled} onChange={e => onSoundChange(e.target.value)} className="mb-4" />
     {loading ? <Skeleton /> : !items.length ? <EmptyState icon={Bell} title="No notifications yet" text="Booking and payment updates will show up here." /> :

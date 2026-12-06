@@ -4,6 +4,8 @@ const { audit } = require('../../../../shared/services/audit');
 const { HttpError } = require('../../../../shared/utils');
 // Only the Super Admin approves, deploys or rolls back a design.
 exports.queue = () => site.queue();
+exports.clubs = () => site.clubLinks();
+exports.setLink = async (id, slug, req) => { const club = await site.setClubSlug(id, slug); await audit(req, 'club.site_link', 'club', id, { slug: club.slug }); return club; };
 exports.history = () => site.history();
 exports.preview = async id => { const { rows } = await query('SELECT config_json, club_id FROM site_versions WHERE id=$1', [id]); if (!rows[0]) throw new HttpError(404, 'We could not find that design.'); return { config: rows[0].config_json, club_id: rows[0].club_id }; };
 exports.act = async (action, id, note, req) => { await site.review(id, req.user, action, note); await audit(req, `site.${action}`, 'site_version', id, { note }); return { ok: true }; };

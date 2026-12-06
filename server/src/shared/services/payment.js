@@ -9,11 +9,18 @@ async function createFor({ bookingId = null, entryId = null, membershipId = null
     [bookingId, entryId, membershipId, playerId, amount, referenceCode()]);
   return rows[0];
 }
+/** A booking payment can only be paid while its booking is still active (not expired, cancelled or over). */
+async function assertBookingActive(bookingId) {
+  if (!bookingId) return;
+  const { rows } = await query('SELECT status FROM bookings WHERE id=$1', [bookingId]); const s = rows[0] && rows[0].status;
+  if (s === 'expired') throw new HttpError(409, 'The hold on this booking ended. Please book again.', 'BOOKING_INACTIVE');
+  if (s && !['pending', 'confirmed'].includes(s)) throw new HttpError(409, 'This booking is no longer active, so it cannot be paid.', 'BOOKING_INACTIVE');
+}
 async function submitProof(paymentId, playerUserId, { path, refNo, qrId }) {
   const { rows } = await query(`SELECT pay.*, pl.user_id FROM payments pay JOIN players pl ON pl.id=pay.player_id WHERE pay.id=$1`, [paymentId]);
   const p = rows[0]; if (!p || p.user_id !== playerUserId) throw new HttpError(404, 'We could not find that payment.');
   if (!['unpaid', 'rejected'].includes(p.status)) throw new HttpError(409, 'This payment was already sent for checking.');
-  if (p.booking_id) { const { rows: b } = await query('SELECT status FROM bookings WHERE id=$1', [p.booking_id]); if (b[0] && b[0].status === 'expired') throw new HttpError(409, 'The hold on this booking ended. Please book again.'); }
+  await assertBookingActive(p.booking_id);
   await query(`UPDATE payments SET status='pending_verification', proof_path=$2, proof_reference_no=$3, qr_code_id=$4, reject_reason=NULL, updated_at=now() WHERE id=$1`, [paymentId, path, refNo, qrId || null]);
   if (p.booking_id) await query(`UPDATE bookings SET expires_at = NULL, updated_at=now() WHERE id=$1 AND status='pending'`, [p.booking_id]); // proof sent: hold no longer expires
   realtime.publish('staffside', 'payment.queue', { id: paymentId, kind: 'new_proof' });
@@ -51,6 +58,9 @@ async function reject(paymentId, reviewer, reason) {
   return p;
 }
 async function payAtCourt(paymentId) {
+  const { rows: cur } = await query('SELECT booking_id FROM payments WHERE id=$1', [paymentId]);
+  if (!cur[0]) throw new HttpError(404, 'We could not find that payment.');
+  await assertBookingActive(cur[0].booking_id);
   const { rows } = await query(`UPDATE payments SET status='pay_at_court_pending', updated_at=now() WHERE id=$1 AND status IN ('unpaid','rejected') RETURNING *`, [paymentId]);
   if (!rows[0]) throw new HttpError(409, 'This payment cannot be changed.');
   if (rows[0].booking_id) await query(`UPDATE bookings SET expires_at=NULL, status='confirmed', updated_at=now() WHERE id=$1 AND status='pending'`, [rows[0].booking_id]);

@@ -10,6 +10,6 @@ async function list({ date = null, upcoming = false } = {}) {
     LEFT JOIN tournament_entries eb ON eb.id=m.entry_b LEFT JOIN players pb ON pb.id=eb.player_id LEFT JOIN players ppb ON ppb.id=eb.partner_id
     WHERE m.starts_at >= $1 AND m.starts_at < $2 AND NOT m.is_bye ORDER BY m.starts_at, c.court_number`, [from, to]);
   const side = (n, p) => (n ? (p ? `${n} / ${p}` : n) : 'To be decided');
-  return rows.map(m => ({ ...m, side_a: side(m.name_a, m.partner_a), side_b: side(m.name_b, m.partner_b), ready: !!(m.name_a && m.name_b), date_label: tz.formatDate(m.starts_at), time_label: tz.formatRange(m.starts_at, m.ends_at), court_label: `${m.court_name} (Court ${m.court_number})` }));
+  return rows.map(m => ({ ...m, side_a: side(m.name_a, m.partner_a), side_b: side(m.name_b, m.partner_b), ready: !!(m.name_a && m.name_b), date_label: tz.formatDate(m.starts_at), time_label: tz.formatRange(m.starts_at, m.ends_at), court_label: m.court_name ? `${m.court_name} (Court ${m.court_number})` : null }));
 }
 module.exports = { list };

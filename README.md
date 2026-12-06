@@ -1,7 +1,7 @@
 # DinkNest - Book. Play. Compete.
 
 Pickleball court booking, player registration, tournaments, matchmaking, skill levels, role-based profiles and club member management.
-Mobile-first web app (React + Vite + Tailwind) with an Express API, **one SQLite file as the database** (no database server to install), live updates over WebSocket, and optional PWA install. **One server process runs everything.**
+Mobile-first web app (React + Vite + Tailwind) with an Express API, live updates and optional PWA install. Local development uses one SQLite file and a single server process; the Vercel deployment uses Turso, private Blob storage and polling.
 
 Time zone **Asia/Manila**, currency **PHP**, English with a Filipino option for the main menu words.
 
@@ -9,7 +9,7 @@ Time zone **Asia/Manila**, currency **PHP**, English with a Filipino option for 
 All 19 features of the spec are built in one project (no phases): authentication and closed registration, guest portal, courts, bookings and schedule (drag and drop, walk-in, weekly repeat), QR payments with proof and verification, role-based profiles and Elo-style player skill levels, tournaments (single elimination, double elimination, round robin, auto scheduling, live standings, printable bracket PDF), open play, memberships and check-in, staff and role management, events, notifications, dashboards and reports (PDF and Excel), audit log, Site Designer with Super Admin approval, Feature Control Center, and real-time data.
 
 ## Quick start (one install, one command)
-Requirements: Node 20 or newer. Nothing else: no database server, no second terminal.
+Requirements: Node.js 22.x (the native SQLite dependency requires a supported Node LTS release). Nothing else: no database server, no second terminal.
 
 ```bash
 npm install
@@ -27,21 +27,27 @@ SEED_DEMO_DATA=true                 # development only: demo accounts for every 
 - Production: run `npm install`, `npm run build`, then `npm start` behind HTTPS (for example Caddy or nginx proxying one port, WebSocket path `/ws` included). A daily `npm run jobs` is an optional safety net (the server also runs its own timers).
 - Moving to another machine: copy the project folder with `data/`. That is the whole system.
 
-### Deploy to Vercel + Render
+### Deploy to Vercel (serverless API + Turso + private Blob)
 
-The client is already a Vite app. `vercel.json` builds and serves its SPA from `client/dist`; `render.yaml` deploys the Express API and WebSocket server with a persistent disk for the existing SQLite database and uploaded files. The Render service must use one instance because the SQLite file is local to that disk.
+Vercel hosts both the Vite site and Express API (`api/[...path].js`). The production API uses Turso/libSQL instead of a writable local SQLite file, and private Vercel Blob for uploaded files and backup archives. WebSockets are unavailable in Vercel Functions, so the app uses polling there. The deployment stays on Vercel without a separate paid API host.
 
-1. Push this project to a Git repository and import it into Vercel from the repository root. Set the project’s production domain so it stays stable. Vercel uses `npm run build` and `client/dist` from `vercel.json`.
-2. Deploy the Render Blueprint from the same repository. The persistent disk requires a paid Render web service. Set these Blueprint environment values:
-   - `DEFAULT_CLUB_HOSTS`: the exact Render API hostname, such as `dinknest-api.onrender.com`, with no scheme or path. This allows the API and WebSocket host to resolve the default club.
-   - `CLIENT_ORIGIN`: the exact Vercel production origin, such as `https://dinknest.vercel.app`, with no trailing slash.
-   - `SUPER_ADMIN_PATH`: a long, random private path.
-   - `SUPER_ADMIN_EMAIL` and `SUPER_ADMIN_INITIAL_PASSWORD`: the initial Super Admin credentials. Set the password as a secret; change it at first login and enroll the authenticator.
-   - Optional Twilio SMS: set `SMS_PROVIDER=twilio`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and either `TWILIO_FROM_NUMBER` or `TWILIO_MESSAGING_SERVICE_SID`. Keep credentials only in Render environment variables. Twilio trial accounts have limited delivery and may send only to verified recipients; configure a paid Twilio account for unrestricted production delivery.
-3. In Vercel’s Production Environment Variables, set `VITE_API_URL` to the Render API URL (for example `https://dinknest-api.onrender.com`, no trailing slash) and `VITE_SUPER_ADMIN_PATH` to the same value as Render’s `SUPER_ADMIN_PATH`. Redeploy Vercel after setting them; Vite embeds these values at build time.
-4. Verify `https://<render-host>/api/health` returns `{"ok":true}`, then open the Vercel site and test sign-in, uploads, and chat. Use the Vercel production domain in `CLIENT_ORIGIN`; preview deployments use different origins and are not enabled by default.
+1. Create a **new, empty Turso database** and a **private Vercel Blob store**. Keep the database and Blob credentials out of Git.
+2. Before switching traffic, migrate the existing local SQLite data and uploaded files. Back up `data/dinknest.db` and `data/storage` first. Use a local `.env.local` file with the existing `DATABASE_FILE`/`STORAGE_DIR`, plus `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, and `BLOB_READ_WRITE_TOKEN`, then run:
+   ```bash
+   npm run migrate:turso
+   npm run migrate:blob
+   ```
+   `migrate:turso` refuses a non-empty destination; `migrate:blob` copies files to the connected private Blob store. The existing user records, including the Super Admin, are migrated with the database. Do not initialize a second database or create a replacement Super Admin unless that is intentional.
+3. Import the repository into Vercel from its root. Set these Vercel environment variables for Production (and Preview only if you intend to use Preview deployments):
+   - `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`
+   - `BLOB_READ_WRITE_TOKEN` (a read/write token for the private Blob store; required for file operations and direct large-backup uploads)
+   - `DEFAULT_CLUB_HOSTS` (comma-separated production Vercel/custom hostnames, with no scheme or path)
+   - `SUPER_ADMIN_PATH` and matching `VITE_SUPER_ADMIN_PATH` (use a long, random private path)
+   - `CRON_SECRET` (a random secret for the daily Vercel cron)
+   - Optional `SUPER_ADMIN_IP_ALLOWLIST`, SMTP variables, and Twilio variables as needed
+4. Deploy and verify `https://<your-domain>/api/health` returns `{"ok":true}`. If API requests return `503 DATABASE_NOT_CONFIGURED`, add `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` to the Vercel project and redeploy. If the database is reachable but API routes return `500`, confirm the existing SQLite database was migrated to Turso before deploying; Vercel Functions do not run the local migration/bootstrap scripts. Sign in through the configured hidden Super Admin route using the migrated account. The frontend and API are same-origin; do not set `VITE_API_URL` for this deployment. Vite disables WebSockets and caps regular uploads at 4 MB on Vercel. Full backup imports use a separate direct-to-private-Blob upload and accept `.dnbackup.gz` archives up to 512 MB.
 
-The Render disk stores `/var/data/dinknest.db` and `/var/data/storage`, so deploys and restarts keep application data. Back up the database and storage before moving services or changing disk configuration.
+Vercel Functions do not provide persistent local disks or WebSockets. The API intentionally requires Turso credentials instead of silently creating a new SQLite database. Vercel Hobby cron is daily; booking holds are also expired opportunistically during normal booking operations. Test the migrated system before directing users to the new deployment and keep a separate copy of the original SQLite database until migration is verified.
 
 ### Super Admin bootstrap (pre-generated account)
 There is **no screen, route or button** that can create a Super Admin. It is created by the server at start (or by `npm run create-super-admin`) from the environment:
@@ -52,17 +58,21 @@ SUPER_ADMIN_EMAIL=you@example.com npm start
 - If `SUPER_ADMIN_INITIAL_PASSWORD` is empty, a random password is printed **once** in the terminal. It is stored only as a hash. Never put it in code, seeds, this README or logs.
 - At the first login the Super Admin must **change the password** and **enrol an authenticator app (TOTP)** before anything else works.
 - The login page lives at the path you set in `SUPER_ADMIN_PATH` (and `VITE_SUPER_ADMIN_PATH` in `client/.env`, then `npm run build`). It is reached only by the hidden trigger on the public footer. It is deliberately **not documented here**.
+- Automatic Super Admin login is not supported. Use the normal password login and keep TOTP enabled for production.
 
 ## Environment variables
 | Variable | Purpose |
 |---|---|
 | PORT | the one port (default 4000) |
 | DATABASE_FILE, STORAGE_DIR | SQLite file (default `data/dinknest.db`) and private picture storage (`data/storage`, served only through authenticated routes) |
-| DEFAULT_CLUB_HOSTS | production hostnames that resolve to the default club; include the Render API hostname |
+| DEFAULT_CLUB_HOSTS | production hostnames that resolve to the default club |
 | CLIENT_ORIGIN | exact allowed browser origin when the frontend is hosted separately |
 | SUPER_ADMIN_PATH | random secret path of the Super Admin entrance (server) |
-| VITE_API_URL | API/WebSocket base URL for a separately deployed Vite frontend; blank for same-origin hosting |
+| VITE_API_URL | API/WebSocket base URL for a separately hosted frontend; blank for same-origin hosting |
 | VITE_SUPER_ADMIN_PATH | same value as `SUPER_ADMIN_PATH`, set in the Vite build environment |
+| TURSO_DATABASE_URL, TURSO_AUTH_TOKEN | remote SQLite-compatible database credentials for Vercel Functions |
+| BLOB_READ_WRITE_TOKEN | read/write credentials for private Vercel Blob storage and large backup uploads |
+| CRON_SECRET | bearer secret used to authorize the daily Vercel background-job route |
 | SUPER_ADMIN_EMAIL, SUPER_ADMIN_INITIAL_PASSWORD | used only to create the Super Admin |
 | SUPER_ADMIN_IP_ALLOWLIST | optional comma separated IPs allowed to reach the Super Admin entrance |
 | SUPER_ADMIN_SECOND_FACTOR, TOTP_ISSUER | second factor settings (TOTP) |
@@ -81,7 +91,7 @@ Password for all: `Demo1234`
 | Coach / Referee | coach@dinknest.test | Team Access |
 | Player | player1@dinknest.test or 09171000001 | Player Login |
 | Player | player2@dinknest.test | Player Login |
-| Invited player (no password yet) | invited@dinknest.test / 09171000003 | "First time here? Set up your account". In development, the mobile OTP is printed to the server console if Twilio is not configured; production requires a configured delivery channel. |
+| Invited player (no password yet) | invited@dinknest.test / 09171000003 | "First time here? Set up your account". The code goes by email when SMTP is configured, otherwise by SMS when Twilio is configured. In development with neither configured, the code is printed to the server console (`[otp stub]`); production requires a configured delivery channel. The code is never stored in plain text. |
 
 In production the only account that exists at the start is the pre-generated Super Admin.
 
@@ -196,10 +206,12 @@ Rules: tournaments and open_play need player_profiles_skill; at least one of qr_
 1. **Browser verification is partial.** On 2026-11-14, all 273 tests passed and the Vite production build succeeded. The public landing page plus 10 Super Admin pages previously loaded in a browser without page errors. Feature-request workflow and other write-heavy business flows are covered by service integration tests using an isolated in-memory database; they were not submitted against the live database. Complete the role-by-role browser checks in `docs/TEST_CHECKLIST.md` against an isolated staging database before production sign-off.
 2. **SQLite fits one club on one server.** It handles many readers and one writer at a time (fine for a club). If you ever need several servers, move to PostgreSQL. All SQL lives in the services and goes through `server/src/config/db.js`, which translates Postgres-style SQL to SQLite.
 3. SMS is a stub (prints the code in the console). Email works when SMTP is set, otherwise it prints to the console.
-4. Super Admin setup tokens are kept in memory (right for one process). The authenticator step shows the secret and the `otpauth://` link as text, not a QR image.
-5. Double elimination needs 4, 8, 16 or 32 approved entries and has no bracket-reset final. Single elimination and round robin accept any size.
-6. The Filipino option translates the shell (menu, help, a few buttons), not every sentence.
-7. Recurring bookings are created up front for the number of weeks chosen (skipping weeks where the court is not free).
-8. Rating uses a simple Elo formula (K = 0.10 on the 1.0 - 6.5 scale); tune it in `shared/services/rating.js`.
-9. Run a security review of the private Super Admin entrance before real money or real data goes through it.
-10. Search is case-insensitive for English letters only (SQLite).
+4. Club websites: the club owner designs their site in Site Designer (palette, layout, pages, sections) and submits it; the Super Admin approves and deploys it. A deployed design appears only at the club's own link, `/club/<link-name>` (Super Admin: Deployments > Club website links, where it can be copied or renamed). The main website at `/` keeps its own saved design and is never changed by a club deploy; its Coming Soon / live switch is the Super Admin's Launch status. While `MULTICLUB_ENABLED=false`, any hostname (for example a new Vercel URL) serves the one club, so `DEFAULT_CLUB_HOSTS` is optional.
+5. Super Admin login on a deployment: set `SUPER_ADMIN_EMAIL`, `SUPER_ADMIN_INITIAL_PASSWORD`, `SUPER_ADMIN_PATH` and `VITE_SUPER_ADMIN_PATH` (same value as `SUPER_ADMIN_PATH`) in the Vercel project, then redeploy. The email and password are applied to the database at the first Super Admin login after they change, so there is no manual step. `npm run reset-super-admin` applies them right away to the local database, or to Turso when `TURSO_DATABASE_URL`/`TURSO_AUTH_TOKEN` are set (`-- --reset-totp` also clears the authenticator).
+6. Super Admin first-login setup tokens are stored hashed in the database (they work across Vercel Function instances), expire after 10 minutes and are spent when setup finishes. The authenticator step shows the secret and the `otpauth://` link as text, not a QR image.
+7. Double elimination needs 4, 8, 16 or 32 approved entries and has no bracket-reset final. Single elimination and round robin accept any size.
+8. The Filipino option translates the shell (menu, help, a few buttons), not every sentence.
+9. Recurring bookings are created up front for the number of weeks chosen (skipping weeks where the court is not free).
+10. Rating uses a simple Elo formula (K = 0.10 on the 1.0 - 6.5 scale); tune it in `shared/services/rating.js`.
+11. Run a security review of the private Super Admin entrance before real money or real data goes through it.
+12. Search is case-insensitive for English letters only (SQLite).

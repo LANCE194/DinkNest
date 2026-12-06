@@ -16,4 +16,4 @@ async function ensureSuperAdmin({ quiet = false } = {}) {
   return { created: true };
 }
 module.exports = { ensureSuperAdmin };
-if (require.main === module) { require('./migrate').migrate(); ensureSuperAdmin().then(r => { if (!r.created) console.log(r.reason === 'exists' ? 'A Super Admin already exists. Nothing changed.' : 'Set SUPER_ADMIN_EMAIL first (in .env).'); }).catch(e => { console.error(e.message); process.exit(1); }); }
+if (require.main === module) { if (require('../config/db').driver !== 'turso') require('./migrate').migrate(); ensureSuperAdmin().then(r => { if (!r.created) console.log(r.reason === 'exists' ? 'A Super Admin already exists. Nothing changed.' : 'Set SUPER_ADMIN_EMAIL first (in .env).'); }).catch(e => { console.error(e.message); process.exit(1); }); }

@@ -14,8 +14,10 @@ const membership = require('./shared/services/membership');
 const feature = require('./shared/services/feature');
 const siteSvc = require('./shared/services/site');
 const { ensureSuperAdmin } = require('./scripts/create-super-admin');
+const { ensureSyncedOnce } = require('./scripts/reset-super-admin');
 const { seedDemo } = require('./scripts/seed');
 const clientDir = path.join(env.root, 'client');
+const viteConfig = path.join(env.root, 'vite.config.js');
 const dist = path.join(clientDir, 'dist');
 const reportJobError = name => error => console.error(`Scheduled job ${name} failed:`, error.message);
 
@@ -23,12 +25,12 @@ async function serveClient(app) {
   let vite; try { vite = await import('vite'); } catch { vite = null; }
   if (env.dev) {
     if (!vite) throw new Error('Run "npm install" first (the web app tools are missing).');
-    const dev = await vite.createServer({ root: clientDir, configFile: path.join(clientDir, 'vite.config.js'), server: { middlewareMode: true }, appType: 'spa', logLevel: 'warn' });
+    const dev = await vite.createServer({ root: clientDir, configFile: viteConfig, server: { middlewareMode: true }, appType: 'spa', logLevel: 'warn' });
     app.use(dev.middlewares); console.log('Web app: development mode (reloads as you edit)'); return;
   }
   if (!fs.existsSync(path.join(dist, 'index.html'))) {
     if (!vite || env.skipBuild) { console.warn('The web app is not built. Run "npm install" then "npm run build", then start again.'); return; }
-    console.log('Building the web app (first start only)...'); await vite.build({ root: clientDir, configFile: path.join(clientDir, 'vite.config.js'), logLevel: 'warn' });
+    console.log('Building the web app (first start only)...'); await vite.build({ root: clientDir, configFile: viteConfig, logLevel: 'warn' });
   }
   app.use(express.static(dist, { index: false, maxAge: '1h' }));
   app.get('*', (req, res, next) => (req.path.startsWith('/api') || req.path.startsWith('/ws') ? next() : res.sendFile(path.join(dist, 'index.html'))));
@@ -38,7 +40,9 @@ async function main() {
   migrate();                                   // creates data/dinknest.db on first run, keeps it up to date after
   await siteSvc.ensureBase();
   if (env.seedDemo) { await seedDemo(); console.log('Demo accounts ready (password Demo1234).'); }
-  const sa = await ensureSuperAdmin();         // only when SUPER_ADMIN_EMAIL is set and no Super Admin exists yet
+  const synced = await ensureSyncedOnce();       // applies SUPER_ADMIN_EMAIL + SUPER_ADMIN_INITIAL_PASSWORD when they are new or changed
+  if (synced.action === 'created' || synced.action === 'updated') console.log(`Super Admin login ${synced.action} from .env: ${synced.email}`);
+  const sa = synced.action === 'skipped' ? await ensureSuperAdmin() : { created: false }; // no usable password in .env: old bootstrap (prints a one-time password)
   const app = createApp(); const server = http.createServer(app);
   realtime.attach(server);
   await serveClient(app);

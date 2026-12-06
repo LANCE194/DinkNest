@@ -8,8 +8,8 @@ import { useApi } from '../../../../../shared/hooks/useApi';
 import { useFeature } from '../../../../../shared/hooks/useFeature';
 const AGE = ['Under 18', '18 to 24', '25 to 34', '35 to 49', '50 and over'];
 const INTEREST = [{ value: 'booking', label: 'Booking a court' }, { value: 'tournament', label: 'Tournaments' }, { value: 'membership', label: 'Membership' }, { value: 'other', label: 'Something else' }];
-export default function AboutContactInquiryPage() {
-  const { data, loading } = useApi('/api/guest/about-contact-inquiry'); const inquiries = useFeature('inquiries');
+export default function AboutContactInquiryPage({ siteSlug }) {
+  const { data, loading } = useApi(`/api/guest/about-contact-inquiry${siteSlug ? `?site=${encodeURIComponent(siteSlug)}` : ''}`); const inquiries = useFeature('inquiries');
   const [f, setF] = useState({ name: '', age_range: '', contact: '', interest: '', message: '', consent: false }); const [err, setErr] = useState({}); const [busy, setBusy] = useState(false); const [done, setDone] = useState('');
   const set = e => setF(s => ({ ...s, [e.target.name]: e.target.value }));
   const send = async () => { setBusy(true); setErr({}); try { const r = await api.post('/api/guest/about-contact-inquiry/inquiry', f); setDone(r.message); } catch (e) { setErr(e.fields || { message: e.message }); } finally { setBusy(false); } };

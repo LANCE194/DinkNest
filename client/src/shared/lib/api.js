@@ -1,5 +1,7 @@
 // API client. The access token lives in sessionStorage so every browser TAB has its own session (rule D).
 const BASE = import.meta.env.VITE_API_URL || '';
+export const MAX_UPLOAD_MB = Number(import.meta.env.VITE_UPLOAD_MAX_MB || 5);
+const BLOB_BACKUP_UPLOADS = import.meta.env.VITE_BLOB_BACKUPS === true;
 const KEY = 'dn_token';
 export const apiUrl = path => `${BASE}${path}`;
 export const getToken = () => sessionStorage.getItem(KEY);
@@ -32,7 +34,27 @@ export const api = {
   patch: (p, body) => request('PATCH', p, { body: body ?? {} }),
   put: (p, body) => request('PUT', p, { body: body ?? {} }),
   del: p => request('DELETE', p),
-  upload: (p, form, method = 'POST') => request(method, p, { form }),
+  upload: async (p, form, method = 'POST') => {
+    if (!BLOB_BACKUP_UPLOADS || p !== '/api/super-admin/backups/import' || method !== 'POST') {
+      return request(method, p, { form });
+    }
+    const file = form.get('file');
+    if (!(file instanceof File)) throw new ApiError(422, { error: 'Choose a DinkNest full backup to restore.', code: 'BACKUP_REQUIRED' });
+    if (!file.size || file.size > 512 * 1024 * 1024) {
+      throw new ApiError(413, { error: 'That backup is too large to import (maximum 512 MB).', code: 'BACKUP_UPLOAD' });
+    }
+    const { upload } = await import('@vercel/blob/client');
+    const token = getToken();
+    const blob = await upload(`backups/imports/${crypto.randomUUID()}.dnbackup.gz`, file, {
+      access: 'private',
+      contentType: 'application/gzip',
+      handleUploadUrl: apiUrl('/api/uploads/token'),
+      clientPayload: 'full-backup-import',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      multipart: file.size > 5 * 1024 * 1024,
+    });
+    return request('POST', p, { body: { blobPath: blob.pathname } });
+  },
   /** Download a file with the tab's token (exports, PDFs) */
   download: async (p, name) => { const res = await request('GET', p, { raw: true }); const blob = await res.blob(); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); },
   /** Image URL for private files (needs the token, so fetch as blob) */

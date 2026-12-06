@@ -4,6 +4,7 @@ const players = require('../../../../shared/services/players');
 const payment = require('../../../../shared/services/payment');
 const { audit } = require('../../../../shared/services/audit');
 const tz = require('../../../../config/timezone');
+const { HttpError } = require('../../../../shared/utils');
 exports.plans = async () => (await m.plans(true)).map(p => ({ ...p, price_label: tz.peso(p.price) }));
 exports.savePlan = async (b, id, req) => { const p = await m.savePlan(b, id); await audit(req, id ? 'plan.update' : 'plan.create', 'membership_plan', p.id); return p; };
 exports.members = ({ q, plan, status, level, expiring }) => m.members({ q: q || '', plan: plan || '', status: status || '', level: level || '', expiringDays: expiring ? Number(expiring) : null });
@@ -25,6 +26,6 @@ exports.addPlayer = async (b, req) => { const r = await accounts.createAccount(r
 exports.getPlayer = (id, req) => players.get(id, req, { canSeeSensitive: true });
 exports.updatePlayer = async (id, b, req) => { await players.update(id, b, players.FRONT_DESK_EDITABLE, req); return { ok: true, message: 'Changes saved.' }; };
 exports.resend = async (id, req) => { const { rows } = await dbq(`SELECT p.user_id, u.status FROM players p JOIN users u ON u.id=p.user_id WHERE p.id=$1`, [id]); if (!rows[0] || rows[0].status !== 'invited') return { ok: true, message: 'This player already has an account.' }; await notification.notify(rows[0].user_id, 'Set up your DinkNest account', 'Open Player Login and tap "First time here? Set up your account".', 'invite'); await audit(req, 'account.resend_invite', 'player', id); return { ok: true, message: 'Invite sent again.' }; };
-exports.resetPlayer = async (id, req) => { const { rows } = await dbq('SELECT user_id FROM players WHERE id=$1', [id]); return accounts.resetPassword(req.user, rows[0].user_id, req); };
+exports.resetPlayer = async (id, req) => { const { rows } = await dbq('SELECT user_id FROM players WHERE id=$1', [id]); if (!rows[0]) throw new HttpError(404, 'We could not find that player.'); return accounts.resetPassword(req.user, rows[0].user_id, req); };
 exports.verify = async (id, req) => { await players.verifyLevel(id, req.user, req.body.note); return { ok: true, message: 'Level confirmed.' }; };
 exports.override = async (id, req) => { await players.overrideLevel(id, req.user, req.body.rating, req.body.note); await audit(req, 'player.level_override', 'player', id, req.body); return { ok: true, message: 'Level changed.' }; };

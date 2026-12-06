@@ -139,9 +139,9 @@ Dependencies and route ownership are maintained in [TRACEABILITY.md](./TRACEABIL
 
 ### Club identity, visual theme, and approval
 
-The public site identifies DinkNest as a welcoming home court: “dink” refers to pickleball's soft game and “nest” to a home where players connect, play, and grow. Each club can edit its own public display name and its meaning in Site Designer. The existing palette remains court green, volt lime, navy, blue, clay, and off-white, with coordinated light and dark modes. Club identity edits stay in draft until the Admin submits them and the Super Admin approves and deploys the site version. The public homepage then shows that club's name and meaning.
+The public site identifies DinkNest as a welcoming home court: “dink” refers to pickleball's soft game and “nest” to a home where players connect, play, and grow. Each club can edit its own public display name and its meaning in Site Designer. The existing palette remains court green, volt lime, navy, blue, clay, and off-white. The system uses a dark-only appearance; browser and operating-system color preferences do not change it. Club identity edits stay in draft until the Admin submits them and the Super Admin approves and deploys the site version. The public homepage then shows that club's name and meaning.
 
-The shared interface uses reduced-motion-aware transitions and entrance, hover, notification, and loading animations. Visitors can switch between light and dark modes on the public site; signed-in users retain the existing preference toggle.
+The shared interface uses reduced-motion-aware transitions and entrance, hover, notification, and loading animations. The public site, authenticated portals, Site Designer previews, and installed PWA all use the same dark-only appearance.
 
 ## 5. End-to-end workflows
 

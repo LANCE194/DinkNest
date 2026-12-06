@@ -1,13 +1,12 @@
 ﻿const express = require('express');
 const helmet = require('helmet');
 const cors = require('cors');
-const path = require('path');
-const fs = require('fs');
+const crypto = require('crypto');
 const env = require('./config/env');
 const { query } = require('./config/db');
 const tz = require('./config/timezone');
 const { auth, requireAuth } = require('./middleware/auth');
-const { resolveRequestClub } = require('./shared/services/tenant');
+const { resolveRequestClub, DEFAULT_CLUB_ID } = require('./shared/services/tenant');
 const rate = require('./middleware/rateLimit');
 const { mountAll } = require('./modules/loader');
 const authlogic = require('./shared/services/authlogic');
@@ -18,6 +17,10 @@ const { audit } = require('./shared/services/audit');
 const notification = require('./shared/services/notification');
 const { wrap, HttpError } = require('./shared/utils');
 const { FRIENDLY } = require('./shared/constants');
+const fileStorage = require('./shared/fileStorage');
+const booking = require('./shared/services/booking');
+const membership = require('./shared/services/membership');
+const backups = require('./shared/services/backups');
 
 function createApp() {
   const app = express();
@@ -54,6 +57,47 @@ function createApp() {
   app.use(resolveRequestClub);
   app.use(auth);
 
+  if (env.isVercel) {
+    app.post('/api/uploads/token', wrap(async (req, res) => {
+      if (!req.user || req.user.role !== 'super_admin') throw new HttpError(403, 'Only the Super Admin can upload a full backup.', 'FORBIDDEN');
+      if (!env.blobReadWriteToken) throw new HttpError(503, 'Set BLOB_READ_WRITE_TOKEN to enable private backup uploads.', 'BLOB_NOT_CONFIGURED');
+      const { handleUpload } = require('@vercel/blob/client');
+      const result = await handleUpload({
+        request: req,
+        body: req.body,
+        token: env.blobReadWriteToken,
+        onBeforeGenerateToken: async (pathname, clientPayload) => {
+          if (clientPayload !== 'full-backup-import' ||
+              !/^backups\/imports\/[0-9a-f-]{36}\.dnbackup\.gz$/i.test(pathname)) {
+            throw new HttpError(422, 'Invalid backup upload request.', 'INVALID_BACKUP');
+          }
+          return {
+            allowedContentTypes: ['application/gzip'],
+            maximumSizeInBytes: 512 * 1024 * 1024,
+            validUntil: Date.now() + 5 * 60 * 1000,
+            addRandomSuffix: false,
+            allowOverwrite: false,
+          };
+        },
+      });
+      res.json(result);
+    }));
+  }
+
+  app.get('/api/_cron/jobs', wrap(async (req, res) => {
+    const authorization = req.get('authorization') || '';
+    const expected = env.cronSecret ? `Bearer ${env.cronSecret}` : '';
+    const authorized = expected && Buffer.byteLength(authorization) === Buffer.byteLength(expected) &&
+      crypto.timingSafeEqual(Buffer.from(authorization), Buffer.from(expected));
+    if (!authorized) throw new HttpError(401, 'Unauthorized', 'UNAUTHORIZED');
+    const expired = await booking.expirePending();
+    const bookingReminders = await booking.sendReminders();
+    const membershipEnabled = await feature.isEnabled('memberships');
+    const membershipReminders = membershipEnabled ? await membership.sendReminders() : 0;
+    const temporaryBackupUploadsRemoved = await backups.cleanupTemporaryUploads();
+    res.json({ ok: true, expired, bookingReminders, membershipReminders, temporaryBackupUploadsRemoved });
+  }));
+
   // ---- core: server clock, session info, logout, password change ----
   app.get('/api/time', (req, res) => res.json({ now: new Date().toISOString(), timezone: tz.TZ, date_label: tz.formatDate(new Date()), time_label: tz.formatTime(new Date()) }));
   app.get('/api/health', wrap(async (req, res) => { await query('SELECT 1'); res.json({ ok: true }); }));
@@ -61,10 +105,13 @@ function createApp() {
   app.post('/api/auth/logout', requireAuth, wrap(async (req, res) => { await sessions.revoke(req.user.sessionId); await audit(req, 'logout', 'session', req.user.sessionId); res.json({ ok: true }); })); // revokes ONLY this tab's session
   app.post('/api/auth/change-password', requireAuth, wrap(async (req, res) => { await authlogic.changePassword(req.user, req.body.currentPassword, req.body.newPassword, req); res.json({ ok: true }); }));
   app.get('/api/features', wrap(async (req, res) => res.json({ features: await feature.enabledMap(req.club && req.club.id) }))); // menus + public pages read this
-  app.get('/api/site/public', wrap(async (req, res) => res.json(await siteSvc.publicConfig(req.club && req.club.id))));
+  // Main website design: its own saved copy, never changed by deploying a club design. (A club on its own verified domain, in multi-club mode, gets its club design.)
+  app.get('/api/site/public', wrap(async (req, res) => res.json(req.club && req.club.id && req.club.id !== DEFAULT_CLUB_ID ? await siteSvc.publicConfig(req.club.id) : await siteSvc.mainSiteConfig())));
+  // A club website by its link (/club/<slug>): only the design the Super Admin deployed.
+  app.get('/api/site/club/:slug', wrap(async (req, res) => res.json(await siteSvc.clubSite(req.params.slug))));
   // notifications bell (core feature, every signed-in role)
   app.get('/api/notifications', requireAuth, wrap(async (req, res) => {
-    const { rows } = await query('SELECT * FROM notifications WHERE user_id=$1 ORDER BY created_at DESC LIMIT 50', [req.user.id]);
+    const { rows } = await query(`SELECT * FROM notifications WHERE user_id=$1 AND kind<>'otp' ORDER BY created_at DESC LIMIT 50`, [req.user.id]);
     const unread = rows.filter(r => !r.read_at).length; res.json({ unread, items: rows.map(r => ({ ...r, date_label: tz.formatDate(r.created_at), time_label: tz.formatTime(r.created_at) })) });
   }));
   app.post('/api/notifications/read', requireAuth, wrap(async (req, res) => { await query('UPDATE notifications SET read_at=now() WHERE user_id=$1 AND read_at IS NULL', [req.user.id]); res.json({ ok: true }); }));
@@ -89,9 +136,10 @@ function createApp() {
       const { rows } = await query('SELECT 1 FROM media_assets WHERE path=$1 AND club_id=$2', [`media/${name}`, requestedClub]);
       if (!rows.length) throw new HttpError(404, 'Not found');
     }
-    const file = path.join(env.storageDir, kind, name); if (!fs.existsSync(file)) throw new HttpError(404, 'Not found');
     res.set('Cross-Origin-Resource-Policy', 'cross-origin');
-    res.set('Cache-Control', PUBLIC_KINDS.includes(kind) ? 'public, max-age=86400' : 'private, no-store'); res.sendFile(file);
+    await fileStorage.send(res, `${kind}/${name}`, {
+      cacheControl: PUBLIC_KINDS.includes(kind) ? 'public, max-age=86400' : 'private, no-store',
+    });
   }));
 
   const modules = mountAll(app, { superAdminPath: env.superAdminPath });

@@ -46,8 +46,15 @@ async function notify(userId, title, body, kind = 'info', clubId, { forceEmail =
   }
   return notificationId;
 }
+/** True when real email delivery (SMTP) is configured. */
+const canEmail = () => !!mailer();
+/** Send one email directly (no in-app copy). Used for one-time codes, which must not be stored in the notifications table. */
+async function sendEmail(to, subject, text) {
+  const m = mailer(); if (!m) throw new Error('SMTP is not configured.');
+  await m.sendMail({ from: env.smtp.from, to, subject, text });
+}
 async function notifyRoles(roles, title, body, kind = 'info', options) {
   const { rows } = await query(`SELECT id FROM users WHERE role = ANY($1) AND status='active'`, [roles]);
   for (const r of rows) await notify(r.id, title, body, kind, undefined, options);
 }
-module.exports = { notify, notifyRoles };
+module.exports = { notify, notifyRoles, canEmail, sendEmail };

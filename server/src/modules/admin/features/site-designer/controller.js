@@ -1,6 +1,7 @@
 const s = require('./service');
 const { wrap } = require('../../../../shared/utils');
 exports.options = wrap(async (req, res) => res.json(s.options()));
+exports.website = wrap(async (req, res) => res.json(await s.website(req)));
 exports.getDraft = wrap(async (req, res) => res.json(await s.getDraft(req)));
 exports.saveDraft = wrap(async (req, res) => res.json(await s.saveDraft(req.body.config, req)));
 exports.discard = wrap(async (req, res) => res.json(await s.discard(req)));

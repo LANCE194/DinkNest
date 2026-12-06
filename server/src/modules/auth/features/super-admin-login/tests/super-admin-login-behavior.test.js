@@ -1,6 +1,7 @@
 process.env.DATABASE_FILE = ':memory:';
 process.env.NODE_ENV = 'test';
 process.env.SUPER_ADMIN_SECOND_FACTOR = 'none';
+process.env.SUPER_ADMIN_EMAIL = ''; process.env.SUPER_ADMIN_INITIAL_PASSWORD = ''; // never the real .env login
 
 const test = require('node:test');
 const assert = require('node:assert');

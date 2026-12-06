@@ -67,6 +67,7 @@ async function resetPassword(creator, targetId, req) {
 }
 /** Suspend / reactivate / archive. Suspending revokes ALL sessions at once. */
 async function setStatus(actor, targetId, status, req) {
+  if (!['active', 'suspended', 'archived'].includes(status)) throw new HttpError(422, 'Choose active, suspended or archived.', 'VALIDATION');
   const { rows } = await query('SELECT id, role, club_id FROM users WHERE id=$1', [targetId]); const t = rows[0];
   if (!t || t.role === 'super_admin') throw new HttpError(403, 'Forbidden', 'FORBIDDEN');
   const allowed = t.role === 'player' ? ['admin', 'staff', 'super_admin'] : (CREATOR_OF[t.role] || []);

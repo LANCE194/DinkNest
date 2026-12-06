@@ -67,8 +67,11 @@ test('login rules, lockout and OTP activation', async () => {
   for (let i = 0; i < 5; i++) await a.checkPassword(['player'], 'player2@dinknest.test', 'wrong', fakeReq(null)).catch(() => {});
   await assert.rejects(a.checkPassword(['player'], 'player2@dinknest.test', 'Demo1234', fakeReq(null)), e => e.status === 401); // locked for 15 minutes
   await query('UPDATE users SET locked_until=NULL, failed_logins=0 WHERE email=$1', ['player2@dinknest.test']);
-  await a.requestOtp('invited@dinknest.test', 'activation', fakeReq(null));
-  const code = /(\d{6})/.exec((await query(`SELECT body FROM notifications WHERE kind='otp' ORDER BY created_at DESC LIMIT 1`)).rows[0].body)[1];
+  const logged = []; const originalLog = console.log; console.log = (...args) => { logged.push(args.join(' ')); };
+  try { await a.requestOtp('invited@dinknest.test', 'activation', fakeReq(null)); } finally { console.log = originalLog; }
+  const code = /DinkNest code (\d{6})/.exec(logged.find(line => line.includes('[otp stub]')))[1];
+  const otpNotice = (await query(`SELECT body FROM notifications WHERE kind='otp' ORDER BY created_at DESC LIMIT 1`)).rows[0].body;
+  assert.doesNotMatch(otpNotice, /\d{6}/); // the one-time code is never stored in plain text
   await assert.rejects(a.verifyOtp('invited@dinknest.test', '000000', 'Good1234', 'activation', fakeReq(null)), e => e.code === 'BAD_CODE');
   await a.verifyOtp('invited@dinknest.test', code, 'Good1234', 'activation', fakeReq(null));
   assert.equal((await query(`SELECT status FROM users WHERE email='invited@dinknest.test'`)).rows[0].status, 'active');
@@ -297,14 +300,19 @@ test('feature control and site designer', async () => {
   assert.ok((await query("SELECT 1 FROM notifications WHERE user_id=$1 AND title='Feature request update'", [admin.id])).rows.length > 0);
   const site = S('site'); const pub = await site.publicConfig(); assert.equal(pub.coming_soon, true); assert.equal(pub.version, 1);
   assert.equal(pub.config.brand.name, 'DinkNest'); assert.match(pub.config.brand.meaning, /pickleball/i);
+  const legacySiteConfig = JSON.parse(JSON.stringify(site.DEFAULT_CONFIG));
+  legacySiteConfig.theme = { ...legacySiteConfig.theme, primary: '#0B6E4F', accent: '#C6F432', background: '#F6F8F5', text: '#0B1F3A', headingFont: 'Nunito' };
+  await query("UPDATE site_versions SET config_json=$2 WHERE club_id=$1 AND status='live'", [DEFAULT_CLUB_ID, JSON.stringify(legacySiteConfig)]);
+  assert.equal((await site.publicConfig()).config.theme.primary, site.DEFAULT_CONFIG.theme.primary, 'legacy defaults use the current palette');
+  assert.equal((await site.publicConfig()).config.theme.headingFont, 'Nunito', 'legacy theme migration preserves chosen fonts');
   const cfg = JSON.parse(JSON.stringify(site.DEFAULT_CONFIG)); cfg.theme.primary = '#0A5A40'; cfg.sections[0].content.title = 'Hello <b>club</b>';
   await assert.rejects(site.saveDraft({ ...cfg, brand: { name: ' ', meaning: ' ' } }, admin), error => error.status === 422);
-  const d = await site.saveDraft(cfg, admin); assert.equal(d.config_json.sections[0].content.title, 'Hello club'); assert.equal((await site.publicConfig()).config.theme.primary, '#0B6E4F', 'draft is not public');
+  const d = await site.saveDraft(cfg, admin); assert.equal(d.config_json.sections[0].content.title, 'Hello club'); assert.equal((await site.publicConfig()).config.theme.primary, site.DEFAULT_CONFIG.theme.primary, 'draft is not public');
   await site.submit(admin, 'new look'); await assert.rejects(site.saveDraft(cfg, admin), e => e.status === 409);
   const q = await site.queue(); assert.equal(q.length, 1); assert.ok(q[0].change_summary.some(x => /primary/.test(x)));
   const su = { id: admin.id, role: 'super_admin' }; await assert.rejects(site.review(q[0].id, su, 'reject', ''), e => e.status === 422);
   await site.review(q[0].id, su, 'approve', 'looks good');
-  assert.equal((await site.publicConfig()).config.theme.primary, '#0B6E4F', 'approval alone does not publish');
+  assert.equal((await site.publicConfig()).config.theme.primary, site.DEFAULT_CONFIG.theme.primary, 'approval alone does not publish');
   await assert.rejects(site.deploy('missing-version', su), e => e.status === 409);
   await site.deploy(q[0].id, su); assert.equal((await site.publicConfig()).config.theme.primary, '#0A5A40');
 
@@ -318,7 +326,7 @@ test('feature control and site designer', async () => {
   clubBDraft.theme.primary = '#155E75';
   clubBDraft.brand = { name: 'Rally Court', meaning: 'A neighborhood home court where players rally and grow.' };
   await site.saveDraft(clubBDraft, clubBAdmin, CLUB_B);
-  assert.equal((await site.publicConfig(CLUB_B)).config.theme.primary, '#0B6E4F', 'Club B draft is not public');
+  assert.equal((await site.publicConfig(CLUB_B)).config.theme.primary, site.DEFAULT_CONFIG.theme.primary, 'Club B draft is not public');
   assert.equal((await site.publicConfig(CLUB_B)).config.brand.name, 'Club B', 'new club identity stays private before approval');
   await site.submit(clubBAdmin, 'Club B design', CLUB_B);
   const clubBQueue = (await site.queue()).find(v => v.club_id === CLUB_B);
@@ -326,7 +334,7 @@ test('feature control and site designer', async () => {
   assert.ok(clubBQueue.change_summary.includes('Club display name changed'));
   assert.ok(clubBQueue.change_summary.includes('Club name meaning changed'));
   await site.review(clubBQueue.id, su, 'approve', 'approved');
-  assert.equal((await site.publicConfig(CLUB_B)).config.theme.primary, '#0B6E4F', 'approved design is still not public');
+  assert.equal((await site.publicConfig(CLUB_B)).config.theme.primary, site.DEFAULT_CONFIG.theme.primary, 'approved design is still not public');
   assert.equal((await site.publicConfig(CLUB_B)).config.brand.name, 'Club B', 'approval alone does not publish the identity');
   await site.deploy(clubBQueue.id, su);
   const clubBLive = (await site.publicConfig(CLUB_B)).config;
@@ -337,7 +345,7 @@ test('feature control and site designer', async () => {
   assert.equal(clubBLive.sections.find(section => section.kind === 'footer').content.text, 'Rally Court');
   assert.equal((await site.publicConfig(DEFAULT_CLUB_ID)).config.theme.primary, '#0A5A40', 'Club B deployment does not change the default club');
 
-  const first = (await site.history(DEFAULT_CLUB_ID)).find(v => v.version_no === 1); await site.rollback(first.id, su); assert.equal((await site.publicConfig()).config.theme.primary, '#0B6E4F');
+  const first = (await site.history(DEFAULT_CLUB_ID)).find(v => v.version_no === 1); await site.rollback(first.id, su); assert.equal((await site.publicConfig()).config.theme.primary, site.DEFAULT_CONFIG.theme.primary);
   await site.setLaunch('live', su); assert.equal((await site.publicConfig()).coming_soon, false);
   const pv = await site.makePreview(admin); assert.ok((await site.previewConfig(pv.token)).template);
   assert.ok((await site.history()).length >= 3); assert.ok((await site.history()).some(v => v.version_no === 3 && v.status === 'archived' || v.version_no === 3), 'rollback kept as its own version');

@@ -1,7 +1,6 @@
 const { query } = require('../../config/db');
 const tz = require('../../config/timezone');
 const { HttpError } = require('../utils');
-const upload = require('../../middleware/upload');
 /** Payment queue rows: thumbnail, amount, player, booking (date, time, court). Proof images load only through the authenticated /api/files route. */
 async function list({ status = 'pending_verification', q = '' } = {}) {
   const sts = status === 'open' ? ['pending_verification', 'pay_at_court_pending'] : status ? [status] : null;
@@ -14,5 +13,5 @@ async function list({ status = 'pending_verification', q = '' } = {}) {
     schedule_line: r.starts_at ? tz.scheduleLine(r.starts_at, r.ends_at, { name: r.court_name, court_number: r.court_number }) : null, proof_url: r.proof_path ? `/api/files/${r.proof_path}` : null, created_at: r.created_at,
     created_label: `${tz.formatDate(r.created_at)}, ${tz.formatTime(r.created_at)}` }));
 }
-async function proofFile(id) { const { rows } = await query('SELECT proof_path FROM payments WHERE id=$1', [id]); if (!rows[0] || !rows[0].proof_path) throw new HttpError(404, 'There is no proof for this payment.'); return upload.absolute(rows[0].proof_path); }
+async function proofFile(id) { const { rows } = await query('SELECT proof_path FROM payments WHERE id=$1', [id]); if (!rows[0] || !rows[0].proof_path) throw new HttpError(404, 'There is no proof for this payment.'); return rows[0].proof_path; }
 module.exports = { list, proofFile };

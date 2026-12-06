@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const env = require('../../config/env');
 const { query, tx } = require('../../config/db');
 const backups = require('./backups');
+const fileStorage = require('../fileStorage');
 const { audit } = require('./audit');
 const notification = require('./notification');
 const { cleanText, HttpError } = require('../utils');
@@ -22,10 +23,10 @@ async function findAttachment(userId, attachmentId) {
   }
   const file = path.resolve(env.storageDir, ...attachment.storage_path.split('/'));
   const root = path.resolve(env.storageDir) + path.sep;
-  if (!file.startsWith(root) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
+  if (!file.startsWith(root) || (!env.isVercel && (!fs.existsSync(file) || !fs.statSync(file).isFile()))) {
     throw new HttpError(404, 'Attachment not found.', 'ATTACHMENT_NOT_FOUND');
   }
-  return { ...attachment, file };
+  return { ...attachment, file, storagePath: attachment.storage_path };
 }
 
 exports.sendClubBackupToSuperAdmin = async (req, backup) => {
@@ -58,9 +59,7 @@ exports.sendClubBackupToSuperAdmin = async (req, backup) => {
     return rows[0].id;
   });
   const relativePath = `chat-backups/${crypto.randomUUID()}.dnclub.gz`;
-  const target = path.join(env.storageDir, ...relativePath.split('/'));
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(target, backup.buffer, { flag: 'wx' });
+  await fileStorage.put(relativePath, backup.buffer, 'application/gzip');
   let message;
   try {
     message = await tx(async client => {
@@ -76,7 +75,7 @@ exports.sendClubBackupToSuperAdmin = async (req, backup) => {
       return rows[0];
     });
   } catch (error) {
-    if (fs.existsSync(target)) fs.unlinkSync(target);
+    await fileStorage.remove(relativePath);
     throw error;
   }
   const { rows: senders } = await query(
@@ -100,7 +99,7 @@ function archiveName(name) {
 
 exports.attachmentFile = async (userId, attachmentId) => {
   const attachment = await findAttachment(userId, attachmentId);
-  return { file: attachment.file, name: attachment.file_name };
+  return { storagePath: attachment.storagePath, name: attachment.file_name };
 };
 
 exports.clubBackupAttachment = async (user, attachmentId) => {
@@ -109,5 +108,5 @@ exports.clubBackupAttachment = async (user, attachmentId) => {
   if (attachment.kind !== 'club_backup' || !archiveName(attachment.file_name)) {
     throw new HttpError(422, 'This chat attachment is not a DinkNest club backup.', 'INVALID_BACKUP');
   }
-  return fs.readFileSync(attachment.file);
+  return env.isVercel ? fileStorage.readBuffer(attachment.storagePath) : fs.readFileSync(attachment.file);
 };

@@ -13,10 +13,12 @@ process.env.NODE_ENV = 'test';
 const { migrate } = require('../../scripts/migrate');
 migrate();
 const { query, pool } = require('../../config/db');
+const env = require('../../config/env');
 const { seedDemo } = require('../../scripts/seed');
 const backups = require('../services/backups');
 const backupTransfer = require('../services/backupTransfer');
 const chat = require('../../modules/chat/features/messages/service');
+const fileStorage = require('../fileStorage');
 let adminReq;
 let superAdminReq;
 
@@ -81,6 +83,62 @@ test('Super Admin full backup restores database and preserves a pre-restore safe
   assert.deepEqual(fs.readFileSync(assetFile), originalAsset);
   assert.ok(fs.existsSync(backups.archivePath(restored.safetyBackup)));
   await assert.rejects(backups.createFull(adminReq), error => error.code === 'FORBIDDEN');
+});
+
+test('Vercel backup paths serialize and restore database rows and private files', async () => {
+  const original = {
+    isVercel: env.isVercel,
+    put: fileStorage.put,
+    list: fileStorage.list,
+    readBuffer: fileStorage.readBuffer,
+    remove: fileStorage.remove,
+  };
+  const blobs = new Map();
+  fileStorage.put = async (pathname, buffer) => blobs.set(pathname, Buffer.from(buffer));
+  fileStorage.list = async (prefix = '') => [...blobs].filter(([pathname]) => pathname.startsWith(prefix))
+    .map(([pathname, buffer]) => ({ pathname, size: buffer.length, uploadedAt: new Date() }));
+  fileStorage.readBuffer = async pathname => {
+    if (!blobs.has(pathname)) {
+      const error = new Error('Not found');
+      error.status = 404;
+      throw error;
+    }
+    return Buffer.from(blobs.get(pathname));
+  };
+  fileStorage.remove = async pathname => blobs.delete(pathname);
+  env.isVercel = true;
+  try {
+    const clubId = adminReq.user.clubId;
+    const key = 'vercel_backup_test';
+    await query('INSERT OR REPLACE INTO settings (club_id, key, value) VALUES ($1, $2, $3)', [clubId, key, '"before"']);
+    const courtId = (await query('SELECT id FROM courts WHERE club_id=$1 LIMIT 1', [clubId])).rows[0].id;
+    const assetPath = `courts/${randomUUID()}.png`;
+    const originalAsset = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+    blobs.set(assetPath, originalAsset);
+    await query('UPDATE courts SET photo_path=$1 WHERE id=$2', [assetPath, courtId]);
+
+    const full = await backups.createFull(superAdminReq);
+    const fullArchive = blobs.get(`backups/${full.name}`);
+    assert.ok(Buffer.isBuffer(fullArchive));
+    blobs.set(assetPath, Buffer.from('changed'));
+    await query('UPDATE settings SET value=$1 WHERE club_id=$2 AND key=$3', ['"after"', clubId, key]);
+    const restored = await backups.importFull(superAdminReq, fullArchive);
+    assert.equal(restored.reauthenticationRequired, true);
+    assert.equal((await query('SELECT value FROM settings WHERE club_id=$1 AND key=$2', [clubId, key])).rows[0].value, 'before');
+    assert.deepEqual(await fileStorage.readBuffer(assetPath), originalAsset);
+
+    const clubArchive = await backups.makeClubArchive(adminReq);
+    await query('UPDATE settings SET value=$1 WHERE club_id=$2 AND key=$3', ['"after-club-export"', clubId, key]);
+    const clubRestore = await backups.importClub(superAdminReq, clubArchive.buffer);
+    assert.equal(clubRestore.clubId, clubId);
+    assert.equal((await query('SELECT value FROM settings WHERE club_id=$1 AND key=$2', [clubId, key])).rows[0].value, 'before');
+  } finally {
+    env.isVercel = original.isVercel;
+    fileStorage.put = original.put;
+    fileStorage.list = original.list;
+    fileStorage.readBuffer = original.readBuffer;
+    fileStorage.remove = original.remove;
+  }
 });
 
 test('backup endpoints enforce roles and accept an uploaded full backup', async () => {

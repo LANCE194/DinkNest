@@ -59,8 +59,11 @@ async function alternatives(courtId, startsAt, hours) {
 }
 /** Create a booking inside a transaction. The database exclusion constraint is the final guard against double-booking. */
 async function create({ courtId, playerId = null, startsAt, hours, playersCount = 2, bookedBy, walkIn = false, status = 'pending', notes = null, recurringGroup = null, tournamentMatchId = null, openPlayPostId = null }, existingDb = null) {
+  if (!existingDb) await expirePending();
   const cfg = await settings.getAll();
-  if (!Number.isInteger(hours) || hours < cfg.min_booking_hours || hours > cfg.max_booking_hours) throw new HttpError(422, `Please choose between ${cfg.min_booking_hours} and ${cfg.max_booking_hours} hours.`, 'VALIDATION');
+  // Club min/max apply to people booking; tournament matches only need to fit the 1-3 hour limit of the bookings table.
+  const minH = tournamentMatchId ? 1 : Math.max(1, Number(cfg.min_booking_hours) || 1), maxH = tournamentMatchId ? 3 : Math.min(3, Number(cfg.max_booking_hours) || 3);
+  if (!Number.isInteger(hours) || hours < minH || hours > maxH) throw new HttpError(422, `Please choose between ${minH} and ${maxH} hours.`, 'VALIDATION');
   if (Number.isNaN(startsAt.getTime())) throw new HttpError(422, 'Please choose a valid date and time.', 'VALIDATION');
   if (startsAt.getUTCMinutes() !== 0) throw new HttpError(422, 'Times start on the hour.', 'VALIDATION');
   if (!walkIn && !tournamentMatchId && startsAt.getTime() <= Date.now()) throw new HttpError(422, 'That time has already passed. Please pick a later time.', 'VALIDATION');
@@ -127,11 +130,23 @@ async function cancel(id, user, reason) {
 }
 /** Move a booking (drag and drop) with a conflict check. */
 async function move(id, { courtId, startsAt }) {
+  const fields = {};
+  if (!courtId) fields.court_id = 'Choose a court.';
+  if (!(startsAt instanceof Date) || Number.isNaN(startsAt.getTime())) fields.start = 'Choose a valid date and time.';
+  else if (startsAt.getUTCMinutes() !== 0 || startsAt.getUTCSeconds() !== 0) fields.start = 'Times start on the hour.';
+  else if (startsAt.getTime() <= Date.now()) fields.start = 'That time has already passed. Please pick a later time.';
+  if (Object.keys(fields).length) throw Object.assign(new HttpError(422, 'Please fix the highlighted fields.', 'VALIDATION'), { fields });
   return tx(async db => {
     const { rows } = await db.query('SELECT * FROM bookings WHERE id=$1 FOR UPDATE', [id]); const b = rows[0];
     if (!b) throw new HttpError(404, 'We could not find that booking.');
     if (!['pending', 'confirmed'].includes(b.status)) throw new HttpError(409, 'Only active bookings can be moved.');
     const ends = new Date(startsAt.getTime() + b.duration_hours * HOUR);
+    const { rows: cs } = await db.query('SELECT * FROM courts WHERE id=$1 AND archived_at IS NULL', [courtId]); const court = cs[0];
+    if (!court) throw new HttpError(404, 'We could not find that court.');
+    if (court.status !== 'available') throw new HttpError(409, `${court.name} is not open for booking right now.`, 'COURT_UNAVAILABLE');
+    const openH = Number(hhmm(court.opens_at).slice(0, 2)), closeH = Number(hhmm(court.closes_at).slice(0, 2));
+    const sh = tz.manilaHour(startsAt), eh = tz.manilaHour(new Date(ends.getTime() - 1)) + 1;
+    if (sh < openH || eh > closeH || tz.manilaDate(startsAt) !== tz.manilaDate(new Date(ends.getTime() - 1))) throw new HttpError(422, `${court.name} is open ${tz.formatTime(tz.manilaToUtc('2000-01-01', hhmm(court.opens_at)))} to ${tz.formatTime(tz.manilaToUtc('2000-01-01', hhmm(court.closes_at)))}. Please pick a time in that window.`, 'VALIDATION');
     const { rows: bl } = await db.query('SELECT 1 FROM court_blocks WHERE court_id=$1 AND archived_at IS NULL AND starts_at < $3 AND ends_at > $2 LIMIT 1', [courtId, startsAt, ends]);
     if (bl.length) throw new HttpError(409, 'That court is blocked at that time.', 'COURT_BLOCKED');
     try { await db.query('UPDATE bookings SET court_id=$2, starts_at=$3, ends_at=$4, updated_at=now() WHERE id=$1', [id, courtId, startsAt, ends]); }

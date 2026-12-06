@@ -23,8 +23,8 @@ async function auth(req, res, next) {
     if (r.role !== 'super_admin' && r.club_id !== clubId) return next();
     const firstLoginTeam = r.status === 'invited' && r.must_change_password && r.role !== 'player'; // new team accounts may only set their password
     if (r.status !== 'active' && !firstLoginTeam) return next(); // suspended / archived / invited players cannot use a session
-    const idle = (await settings.get('session_idle_minutes')) * 60000;
-    if (Date.now() - new Date(r.last_seen_at).getTime() > idle) { await query('UPDATE sessions SET revoked_at=now() WHERE id=$1', [r.sid]); return next(); }
+    const idleMinutes = Number(await settings.get('session_idle_minutes', r.club_id || clubId)) || 30;
+    if (Date.now() - new Date(r.last_seen_at).getTime() > idleMinutes * 60000) { await query('UPDATE sessions SET revoked_at=now() WHERE id=$1', [r.sid]); return next(); }
     query('UPDATE sessions SET last_seen_at=now() WHERE id=$1', [r.sid])
       .catch(error => console.error('Session activity update failed:', error.message));
     req.user = { id: r.id, role: r.role, email: r.email, mobile: r.mobile, sessionId: r.sid, clubId: r.club_id, mustChangePassword: r.must_change_password };

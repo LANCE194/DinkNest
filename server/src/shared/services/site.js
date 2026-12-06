@@ -5,6 +5,7 @@ const notification = require('./notification');
 const realtime = require('../../realtime/gateway');
 const { DEFAULT_CLUB_ID } = require('./tenant');
 const TEMPLATES = ['classic', 'sporty', 'minimal'];
+const PAGE_KEYS = ['courts', 'schedule', 'events', 'tournaments', 'about'];
 const SECTION_KINDS = ['hero', 'courts_rates', 'events', 'gallery', 'about_contact', 'testimonials', 'footer'];
 const FONTS = ['Poppins', 'Inter', 'Nunito', 'Montserrat', 'Source Sans 3'];
 const DEFAULT_CONFIG = {
@@ -12,7 +13,8 @@ const DEFAULT_CONFIG = {
     name: 'DinkNest',
     meaning: "Dink is pickleball's soft game; nest is a welcoming home. DinkNest is a home court where players connect, play, and grow.",
   },
-  template: 'classic', theme: { primary: '#0B6E4F', accent: '#C6F432', background: '#F6F8F5', text: '#0B1F3A', headingFont: 'Poppins', bodyFont: 'Inter' },
+  template: 'classic', theme: { primary: '#1A6B5E', accent: '#C8DB6E', background: '#F6F8F5', text: '#1F2926', headingFont: 'Poppins', bodyFont: 'Inter' },
+  pages: { courts: true, schedule: true, events: true, tournaments: true, about: true },
   logo: null, banner: { enabled: false, text: '' },
   menu: { home: 'Home', courts: 'Courts and Rates', schedule: 'Schedule', events: 'Events', tournaments: 'Tournaments', about: 'About / Contact', login: 'Player Login' },
   sections: [
@@ -40,6 +42,16 @@ function defaultClubBrand(clubName) {
 }
 function withClubBrand(value, clubName) {
   const config = JSON.parse(JSON.stringify(typeof value === 'string' ? JSON.parse(value) : value || DEFAULT_CONFIG));
+  // Earlier built-in default palettes move to the current (logo) palette; colours a club chose itself are kept.
+  const legacyThemes = [
+    { primary: '#0B6E4F', accent: '#C6F432', background: '#F6F8F5', text: '#0B1F3A' },
+    { primary: '#735AB8', accent: '#F2C2CF', background: '#FFF9F7', text: '#342B49' },
+    { primary: '#2F5D50', accent: '#D9A441', background: '#F7F6F2', text: '#1F2A27' },
+  ];
+  if (config.theme && legacyThemes.some(legacyTheme => Object.entries(legacyTheme).every(([key, color]) => String(config.theme[key] || '').toUpperCase() === color))) {
+    config.theme = { ...config.theme, ...DEFAULT_CONFIG.theme, headingFont: config.theme.headingFont, bodyFont: config.theme.bodyFont };
+  }
+  config.pages = Object.fromEntries(PAGE_KEYS.map(k => [k, !(config.pages && config.pages[k] === false)]));
   const fallback = defaultClubBrand(clubName);
   const legacyBrand = !config.brand;
   config.brand = {
@@ -74,6 +86,7 @@ function validate(input) {
   if (contrast(out.theme.text, out.theme.background) < 4.5) throw bad('Text and background colours are too close. Pick colours with more contrast.');
   if (contrast('#FFFFFF', out.theme.primary) < 4.5) throw bad('The main colour is too light for white button text. Pick a darker colour.');
   out.logo = img(input.logo); out.banner = { enabled: !!(input.banner && input.banner.enabled), text: t(input.banner && input.banner.text, 160) };
+  out.pages = Object.fromEntries(PAGE_KEYS.map(k => [k, !(input.pages && input.pages[k] === false)]));
   out.menu = {}; for (const k of Object.keys(d.menu)) out.menu[k] = t((input.menu || {})[k] || d.menu[k], 30) || d.menu[k];
   if (!Array.isArray(input.sections) || input.sections.length > 20) throw bad('The sections list is not valid.');
   const seen = new Set(); out.sections = input.sections.map(s => {
@@ -194,6 +207,7 @@ async function makeSuperAdminPreview(user, clubId) {
   return { token, expires_in_minutes: 60, version_id: draft.id };
 }
 async function publishSuperAdminDraft(user, clubId) {
+  await mainSiteConfig(); // freeze the main website first, so publishing a club design never changes it
   const draft = await superAdminDraft(user, clubId);
   if (draft.publish_blocked) throw new HttpError(409, 'Resolve the Admin design already waiting for review or deployment first.');
   const tenantId = scope(clubId);
@@ -211,10 +225,10 @@ async function publishSuperAdminDraft(user, clubId) {
       WHERE id=$1 AND club_id=$2 AND created_by=$3 AND status='draft' RETURNING *`,
     [draft.id, tenantId, user.id]);
     if (!rows[0]) throw new HttpError(409, 'This draft changed before it could be published.');
-    await db.query(`UPDATE site_settings SET launch_status='live', updated_by=$2, updated_at=now()
-      WHERE club_id=$1 AND id=1`, [tenantId, user.id]);
     return rows[0];
   });
+  const pubCfg = typeof published.config_json === 'string' ? JSON.parse(published.config_json) : published.config_json;
+  await suggestSlug(tenantId, pubCfg && pubCfg.brand && pubCfg.brand.name).catch(() => {});
   realtime.publish('global:features', 'site.deployed', { club_id: tenantId, version: published.version_no });
   return published;
 }
@@ -234,6 +248,7 @@ function summary(a, b) {
   const ids = new Set([...a.sections.map(s => s.id), ...b.sections.map(s => s.id)]);
   for (const id of ids) { const x = a.sections.find(s => s.id === id), y = b.sections.find(s => s.id === id); if (!x) out.push(`Section added: ${id}`); else if (!y) out.push(`Section removed: ${id}`); else { if (x.visible !== y.visible) out.push(`Section ${id} ${y.visible ? 'shown' : 'hidden'}`); if (JSON.stringify(x.content) !== JSON.stringify(y.content)) out.push(`Section ${id} text or images changed`); } }
   if (a.sections.map(s => s.id).join() !== b.sections.map(s => s.id).join() && a.sections.length === b.sections.length) out.push('Sections reordered');
+  if (JSON.stringify(a.pages || {}) !== JSON.stringify(b.pages || {})) out.push('Pages shown on the website changed');
   if (JSON.stringify(a.menu) !== JSON.stringify(b.menu)) out.push('Menu labels changed'); if (JSON.stringify(a.social) !== JSON.stringify(b.social)) out.push('Social links changed');
   if (JSON.stringify(a.banner) !== JSON.stringify(b.banner)) out.push('Announcement banner changed'); if (JSON.stringify(a.seo) !== JSON.stringify(b.seo)) out.push('SEO text changed');
   return out.length ? out : ['No visible changes'];
@@ -286,19 +301,22 @@ async function deploy(id, user) {
   const { rows } = await query(`SELECT * FROM site_versions WHERE id=$1 AND status='approved'`, [id]);
   const version = rows[0];
   if (!version) throw new HttpError(409, 'Only an approved design can be deployed.');
+  await mainSiteConfig(); // freeze the main website first, so deploying a club design never changes it
   await tx(async db => {
     await db.query(`UPDATE site_versions SET status='archived', updated_at=now()
       WHERE club_id=$1 AND status='live'`, [version.club_id]);
     const { rows: deployed } = await db.query(`UPDATE site_versions SET status='live', deployed_at=now(), updated_at=now()
       WHERE id=$1 AND club_id=$2 AND status='approved' RETURNING id`, [id, version.club_id]);
     if (!deployed.length) throw new HttpError(409, 'This approved design is no longer available to deploy.');
-    await db.query(`UPDATE site_settings SET launch_status='live', updated_at=now() WHERE club_id=$1 AND id=1`, [version.club_id]);
   });
+  const deployedCfg = typeof version.config_json === 'string' ? JSON.parse(version.config_json) : version.config_json;
+  await suggestSlug(version.club_id, deployedCfg && deployedCfg.brand && deployedCfg.brand.name).catch(() => {});
   realtime.publish('global:features', 'site.deployed', { club_id: version.club_id, version: version.version_no });
   if (version.created_by) await notification.notify(version.created_by, 'Site design update', 'Your approved design is now live.', 'site');
   return version;
 }
 async function rollback(id, user) {
+  await mainSiteConfig();
   const { rows } = await query('SELECT * FROM site_versions WHERE id=$1', [id]); const v = rows[0]; if (!v || !['live', 'archived'].includes(v.status)) throw new HttpError(404, 'We could not find an earlier design to restore.');
   const out = await tx(async db => { await db.query(`UPDATE site_versions SET status='archived' WHERE club_id=$1 AND status='live'`, [v.club_id]);
     return (await db.query(`INSERT INTO site_versions (club_id, version_no, status, config_json, note, created_by, reviewed_by, deployed_at)
@@ -328,7 +346,75 @@ const addMedia = async (file, userId, clubId = DEFAULT_CLUB_ID) => (await query(
   [scope(clubId), file.path, file.mime, file.bytes, userId])).rows[0];
 const media = async (clubId = DEFAULT_CLUB_ID) => (await query(
   'SELECT * FROM media_assets WHERE club_id=$1 ORDER BY created_at DESC LIMIT 100', [scope(clubId)])).rows;
+// ---- Main website vs club websites ----
+// The main website (/) has its own saved design. It is a copy of the live design taken the first time it is needed (before
+// any club design is deployed), so deploying or rolling back a club design never changes it. Club designs are shown only
+// at their own link: /club/<slug>.
+const MAIN_KEY = '_main_site_config';
+async function mainSiteConfig() {
+  const { rows } = await query('SELECT value FROM settings WHERE club_id=$1 AND key=$2', [DEFAULT_CLUB_ID, MAIN_KEY]);
+  let config = rows[0] && rows[0].value;
+  if (typeof config === 'string') { try { config = JSON.parse(config); } catch { config = null; } }
+  if (!config || typeof config !== 'object' || !config.theme) {
+    await ensureBase(DEFAULT_CLUB_ID);
+    const live = (await query(`SELECT config_json FROM site_versions WHERE club_id=$1 AND status='live' ORDER BY deployed_at DESC LIMIT 1`, [DEFAULT_CLUB_ID])).rows[0];
+    config = withClubBrand(live ? live.config_json : DEFAULT_CONFIG, 'DinkNest');
+    await query(`INSERT INTO settings (club_id, key, value) VALUES ($1,$2,$3) ON CONFLICT (club_id, key) DO NOTHING`, [DEFAULT_CLUB_ID, MAIN_KEY, JSON.stringify(config)]);
+  }
+  const status = await launchStatus(DEFAULT_CLUB_ID);
+  // The main DinkNest website always wears the DinkNest brand palette (from the logo), whatever theme an older design stored.
+  const branded = withClubBrand(config, 'DinkNest');
+  return { launch_status: status, config: { ...branded, theme: { ...DEFAULT_CONFIG.theme } }, coming_soon: status === 'pre_launch', main: true };
+}
+const SLUG = /^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])$/;
+const slugify = v => String(v || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '');
+const linkPath = slug => `/club/${slug}`;
+/** Public club website by its link. Only a design the Super Admin deployed is shown, never a draft. */
+async function clubSite(slug) {
+  const { rows: clubs } = await query(`SELECT id, name, slug FROM clubs WHERE lower(slug)=lower($1) AND status='active' LIMIT 1`, [String(slug || '').slice(0, 60)]);
+  const club = clubs[0]; if (!club) throw new HttpError(404, 'We could not find that club website.', 'CLUB_SITE_NOT_FOUND');
+  await ensureBase(club.id);
+  const { rows } = await query(`SELECT config_json, version_no, deployed_at FROM site_versions WHERE club_id=$1 AND status='live' AND created_by IS NOT NULL
+    ORDER BY deployed_at DESC LIMIT 1`, [club.id]);
+  const name = club.id === DEFAULT_CLUB_ID ? 'DinkNest' : club.name;
+  if (!rows[0]) return { club: { name: club.name, slug: club.slug }, published: false, coming_soon: true, config: withClubBrand(DEFAULT_CONFIG, name) };
+  return { club: { name: club.name, slug: club.slug }, published: true, coming_soon: false, version: rows[0].version_no, config: withClubBrand(rows[0].config_json, name) };
+}
+/** Clubs with their website link and what is live there (Super Admin). */
+async function clubLinks(clubId = null) {
+  const { rows } = await query(`SELECT c.id, c.name, c.slug, c.status,
+      (SELECT version_no FROM site_versions v WHERE v.club_id=c.id AND v.status='live' AND v.created_by IS NOT NULL ORDER BY deployed_at DESC LIMIT 1) AS live_version,
+      (SELECT deployed_at FROM site_versions v WHERE v.club_id=c.id AND v.status='live' AND v.created_by IS NOT NULL ORDER BY deployed_at DESC LIMIT 1) AS deployed_at
+    FROM clubs c WHERE c.status <> 'archived' AND ($1 IS NULL OR c.id=$1) ORDER BY c.name`, [clubId]);
+  return rows.map(r => ({ ...r, published: r.live_version != null, link_path: linkPath(r.slug) }));
+}
+async function setClubSlug(clubId, slug) {
+  const value = String(slug || '').trim().toLowerCase();
+  if (!SLUG.test(value)) throw Object.assign(new HttpError(422, 'Please fix the highlighted fields.', 'VALIDATION'), { fields: { slug: 'Use 3 to 40 lowercase letters, numbers or dashes, for example sunrise-pickleball.' } });
+  try {
+    const { rows } = await query(`UPDATE clubs SET slug=$2, updated_at=now() WHERE id=$1 AND status <> 'archived' RETURNING id`, [clubId, value]);
+    if (!rows[0]) throw new HttpError(404, 'We could not find that club.');
+  } catch (e) { if (e.code === '23505') throw Object.assign(new HttpError(409, 'Another club already uses that link.', 'DUPLICATE'), { fields: { slug: 'Another club already uses that link.' } }); throw e; }
+  return (await clubLinks(clubId))[0];
+}
+/** The first deploy gives a club still on the placeholder link a readable one made from its display name. */
+async function suggestSlug(clubId, brandName) {
+  const { rows } = await query('SELECT slug FROM clubs WHERE id=$1', [clubId]);
+  if (!rows[0] || rows[0].slug !== 'default-club') return;
+  const base = slugify(brandName); if (!SLUG.test(base)) return;
+  for (const candidate of [base, `${base}-club`, `${base}-${String(clubId).slice(0, 4)}`]) {
+    try { await query('UPDATE clubs SET slug=$2, updated_at=now() WHERE id=$1', [clubId, candidate]); return; } catch (e) { if (e.code !== '23505') throw e; }
+  }
+}
+/** The design a public page should use: ?site=<slug> for a club website link, otherwise the main website. */
+async function siteFor(req) {
+  const slug = req.query && typeof req.query.site === 'string' ? req.query.site : '';
+  if (slug) return clubSite(slug);
+  if (req.club && req.club.id && req.club.id !== DEFAULT_CLUB_ID) return publicConfig(req.club.id);
+  return mainSiteConfig();
+}
 module.exports = {
+  siteFor, mainSiteConfig, clubSite, clubLinks, setClubSlug, suggestSlug, slugify, PAGE_KEYS,
   DEFAULT_CONFIG, TEMPLATES, FONTS, SECTION_KINDS, validate, publicConfig, currentDraft,
   superAdminDraft, saveSuperAdminDraft, discardSuperAdminDraft, makeSuperAdminPreview, publishSuperAdminDraft,
   saveDraft, submit, discardDraft, history, queue, review, deploy, rollback, setLaunch, launchStatus,

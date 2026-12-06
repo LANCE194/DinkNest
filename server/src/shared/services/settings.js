@@ -3,9 +3,10 @@ const { DEFAULT_SETTINGS } = require('../constants');
 const { DEFAULT_CLUB_ID } = require('./tenant');
 
 async function getAll(clubId = DEFAULT_CLUB_ID) {
-  const { rows } = await query('SELECT key, value FROM settings WHERE club_id=$1 OR club_id IS NULL', [clubId]);
+  // global rows first, then the club's own rows, so a club value always wins over a global one
+  const { rows } = await query('SELECT key, value FROM settings WHERE club_id=$1 OR club_id IS NULL ORDER BY (club_id IS NULL) DESC', [clubId]);
   const out = { ...DEFAULT_SETTINGS };
-  for (const r of rows) out[r.key] = r.value;
+  for (const r of rows) if (!String(r.key).startsWith('_')) out[r.key] = r.value; // _keys are internal, never shown
   return out;
 }
 const get = async (key, clubId = DEFAULT_CLUB_ID) => (await getAll(clubId))[key];

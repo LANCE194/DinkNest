@@ -42,6 +42,12 @@ async function resolveClubFromHost(input = '') {
   const host = normalizeHost(input);
   if (!host) return null;
   if ((!env.isProd && isLocalHost(host)) || DEFAULT_HOSTS.has(host)) return { ...DEFAULT_CLUB, host };
+  if (!env.multiClubEnabled) {
+    // Single-club mode: any host is the one club (a new Vercel or custom hostname works without extra setup),
+    // except a domain registered to a different club, which stays closed.
+    const { rows } = await query('SELECT club_id FROM club_domains WHERE lower(host)=lower($1) LIMIT 1', [host]);
+    return rows[0] && rows[0].club_id !== DEFAULT_CLUB_ID ? null : { ...DEFAULT_CLUB, host };
+  }
   const generatedHost = clubSubdomainHostFromHost(host);
   if (generatedHost) {
     const { rows } = await query("SELECT * FROM clubs WHERE lower(slug)=lower($1) AND status='active' LIMIT 1", [generatedHost]);

@@ -46,7 +46,7 @@ Tick each line after you try it. Items marked (ease) are the EASE TARGETS from t
 - [ ] Open play: join outside level needs host approval; no schedule conflicts
 
 ## 5. Site Designer and features
-- [ ] Admin edits a draft (autosave), previews at mobile/tablet/desktop in light and dark; cannot add scripts or raw HTML; draft never shows publicly
+- [ ] Admin edits a draft (autosave), previews at mobile/tablet/desktop in dark mode only; cannot add scripts or raw HTML; draft never shows publicly
 - [ ] Submit > Super Admin sees preview + change summary > Approve makes it live without a code change; Request changes / Reject notify the Admin; rollback restores an older design
 - [ ] pre_launch shows Coming Soon to the public while Admin and Staff can still preview
 - [ ] Feature Control: turn every optional feature off and on; dependency prompts appear; menus disappear live in other tabs; API returns 404; data is kept
@@ -59,5 +59,5 @@ Tick each line after you try it. Items marked (ease) are the EASE TARGETS from t
 ## 7. Usability and design (sections K, L, M)
 - [ ] Every screen: one main button, same header and menu, no sideways scrolling at 360 px, loading skeletons, empty states with a next step, errors without codes, helper text on forms
 - [ ] Cancel, archive and delete always ask first; archive shows Undo for 10 seconds
-- [ ] Status badges always show colour, icon and word; contrast is at least 4.5:1 in light and dark; keyboard and screen reader labels work
+- [ ] Status badges always show colour, icon and word; contrast is at least 4.5:1 in dark mode; keyboard and screen reader labels work
 - [ ] Ask a real player and a real front desk person to try the tasks in `docs/SCREENS.md` and write down what confused them

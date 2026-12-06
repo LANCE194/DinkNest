@@ -1,4 +1,4 @@
-import { api, apiUrl } from '../../lib/api';
+import { api, apiUrl, MAX_UPLOAD_MB } from '../../lib/api';
 import { useToast } from '../Toast';
 import CrudPage from '../CrudPage';
 import StatusBadge from '../StatusBadge';
@@ -12,5 +12,5 @@ export default function EventsManager({ base, canPin = false, canArchive = false
     toForm={e => ({ ...e, event_date: e.event_starts_at ? new Date(e.event_starts_at).toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' }) : '', event_time: e.event_starts_at ? new Date(e.event_starts_at).toLocaleTimeString('en-GB', { timeZone: 'Asia/Manila', hour: '2-digit', minute: '2-digit' }) : '09:00' })}
     onCreate={f => api.post(base, f).then(() => ({ message: 'Event posted.' }))} onUpdate={(e, f) => api.patch(`${base}/${e.id}`, f).then(() => ({ message: 'Changes saved.' }))}
     archive={canArchive ? { label: 'Remove from list', title: 'Remove this post?', text: 'It will no longer show to anyone. You can bring it back later.', run: e => api.post(`${base}/${e.id}/archive`).then(() => ({ message: 'Removed from the list.' })), undo: e => api.post(`${base}/${e.id}/restore`) } : undefined}
-    extraActions={canImage ? (e, reload) => [{ label: e.image_path ? 'Change picture' : 'Add picture', onClick: () => { const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/jpeg,image/png'; i.onchange = async () => { const f = i.files[0]; if (!f) return; if (f.size > 5 * 1024 * 1024) return toast.error('That picture is too big. Use one under 5 MB.'); const fd = new FormData(); fd.append('file', f); try { await api.upload(`${base}/${e.id}/image`, fd); toast.ok('Picture saved.'); reload(); } catch (x) { toast.error(x.message); } }; i.click(); } }] : undefined} />;
+    extraActions={canImage ? (e, reload) => [{ label: e.image_path ? 'Change picture' : 'Add picture', onClick: () => { const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/jpeg,image/png'; i.onchange = async () => { const f = i.files[0]; if (!f) return; if (f.size > MAX_UPLOAD_MB * 1024 * 1024) return toast.error(`That picture is too big. Use one under ${MAX_UPLOAD_MB} MB.`); const fd = new FormData(); fd.append('file', f); try { await api.upload(`${base}/${e.id}/image`, fd); toast.ok('Picture saved.'); reload(); } catch (x) { toast.error(x.message); } }; i.click(); } }] : undefined} />;
 }

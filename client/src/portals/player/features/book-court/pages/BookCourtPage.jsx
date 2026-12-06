@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../../../../../shared/lib/api';
+import { celebrate } from '../../../../../shared/lib/motion';
 import { useApi } from '../../../../../shared/hooks/useApi';
 import { useToast } from '../../../../../shared/components/Toast';
 import Button from '../../../../../shared/components/Button';
@@ -23,7 +24,7 @@ export default function BookCourtPage() {
   const choose = (court, slot) => { setPick({ court, slot }); setHours(h => Math.min(h, 3)); };
   const book = async () => {
     setBusy(true); setAlts(null);
-    try { const r = await api.post('/api/player/book-court', { court_id: pick.court.id, start: pick.slot.start, hours, players_count: count }); toast.ok(r.message); nav(`/app/payments/${r.payment.id}`, { replace: true });
+    try { const r = await api.post('/api/player/book-court', { court_id: pick.court.id, start: pick.slot.start, hours, players_count: count }); toast.ok(r.message); celebrate(); nav(`/app/payments/${r.payment.id}`, { replace: true });
     } catch (e) { if (e.alternatives) { setAlts(e.alternatives); setStep(1); grid.reload(); } toast.error(e.code === 'SLOT_TAKEN' ? 'That time was just taken. Here are other free times on the same day.' : e.message); } finally { setBusy(false); }
   };
   const d = quote.data;

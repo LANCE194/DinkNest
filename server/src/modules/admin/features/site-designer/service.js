@@ -19,7 +19,8 @@ const clubId = req => {
 const requireSuperAdmin = req => {
   if (!isSuperAdmin(req)) throw new HttpError(403, 'Only the Super Admin can choose a club site.', 'FORBIDDEN');
 };
-exports.options = () => ({ templates: site.TEMPLATES, fonts: site.FONTS, sectionKinds: site.SECTION_KINDS, defaults: site.DEFAULT_CONFIG });
+exports.options = () => ({ templates: site.TEMPLATES, fonts: site.FONTS, sectionKinds: site.SECTION_KINDS, pages: site.PAGE_KEYS, defaults: site.DEFAULT_CONFIG });
+exports.website = async req => { const [club] = await site.clubLinks(clubId(req)); if (!club) throw new HttpError(404, 'We could not find your club.'); return { name: club.name, slug: club.slug, published: club.published, live_version: club.live_version, deployed_at: club.deployed_at, link_path: club.link_path }; };
 exports.getDraft = async req => {
   const d = isSuperAdmin(req) ? await site.superAdminDraft(req.user, clubId(req)) : await site.currentDraft(req.user.id, clubId(req));
   return { id: d.id, status: d.status, config: d.config_json, review_note: d.review_note, updated_at: d.updated_at, publish_blocked: !!d.publish_blocked };
@@ -52,7 +53,7 @@ exports.clubs = async req => {
     FROM clubs c WHERE c.status <> 'archived' ORDER BY c.name`);
   return rows.map(club => {
     const host = env.multiClubEnabled ? (club.custom_host || clubSubdomainHost(club.slug)) : null;
-    return { id: club.id, name: club.name, slug: club.slug, status: club.status, website_url: host ? `https://${host}` : null };
+    return { id: club.id, name: club.name, slug: club.slug, status: club.status, website_url: host ? `https://${host}` : null, link_path: `/club/${club.slug}` };
   });
 };
 exports.previewData = async (id, req) => {

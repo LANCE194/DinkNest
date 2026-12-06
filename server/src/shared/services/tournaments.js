@@ -6,6 +6,8 @@ const notification = require('./notification');
 const realtime = require('../../realtime/gateway');
 const FORMATS = ['single_elimination', 'double_elimination', 'round_robin'];
 const CATEGORIES = ['singles', 'doubles', 'mixed'];
+const blank = v => v === undefined || v === null || v === '';
+const num = (v, fallback) => (blank(v) || Number.isNaN(Number(v)) ? fallback : Number(v));
 function check(b) {
   const e = {};
   if (!b.name || !String(b.name).trim()) e.name = 'Give the tournament a name, for example March Open.';
@@ -13,9 +15,11 @@ function check(b) {
   if (b.starts_on && b.ends_on && b.ends_on < b.starts_on) e.ends_on = 'The last day cannot be before the first day.';
   if (!FORMATS.includes(b.format)) e.format = 'Choose a format.'; if (!CATEGORIES.includes(b.category)) e.category = 'Choose singles, doubles or mixed.';
   if (!(Number(b.max_slots) >= 2)) e.max_slots = 'Use at least 2 slots.';
-  if (Number.isNaN(Number(b.entry_fee)) || Number(b.entry_fee) < 0) e.entry_fee = 'Use an amount like 300.00.';
+  if (!blank(b.entry_fee) && (Number.isNaN(Number(b.entry_fee)) || Number(b.entry_fee) < 0)) e.entry_fee = 'Use an amount like 300.00.';
   if (Number(b.level_min) > Number(b.level_max)) e.level_max = 'The top level must be at least the bottom level.';
   if (!b.registration_deadline_date) e.registration_deadline_date = 'Pick the last day to register.';
+  else if (b.ends_on && b.registration_deadline_date > b.ends_on) e.registration_deadline_date = 'Registration must close by the last day of the tournament.';
+  for (const k of ['level_min', 'level_max']) if (!blank(b[k]) && !(Number(b[k]) >= 1 && Number(b[k]) <= 6.5)) e[k] = 'Use a level from 1.0 to 6.5.';
   if (Object.keys(e).length) throw Object.assign(new HttpError(422, 'Please fix the highlighted fields.', 'VALIDATION'), { fields: e });
 }
 const decorate = t => ({ ...t, starts_label: tz.formatDate(t.starts_on + 'T00:00:00+08:00'), ends_label: tz.formatDate(t.ends_on + 'T00:00:00+08:00'), deadline_label: `${tz.formatDate(t.registration_deadline)}, ${tz.formatTime(t.registration_deadline)}`, fee_label: tz.peso(t.entry_fee) });
@@ -33,7 +37,7 @@ async function get(id, { includeDraft = false } = {}) {
 async function save(b, user, id = null, { draftOnly = false } = {}) {
   check(b);
   const deadline = tz.manilaToUtc(b.registration_deadline_date, b.registration_deadline_time || '23:59');
-  const v = [cleanText(b.name, 120), b.starts_on, b.ends_on, b.format, b.category, b.level_min ?? 1, b.level_max ?? 6, b.age_bracket || 'open', b.entry_fee ?? 0, b.max_slots, cleanText(b.rules, 4000), cleanText(b.prizes, 1000), deadline];
+  const v = [cleanText(b.name, 120), b.starts_on, b.ends_on, b.format, b.category, num(b.level_min, 1), num(b.level_max, 6.5), b.age_bracket || 'open', num(b.entry_fee, 0), Math.floor(Number(b.max_slots)), cleanText(b.rules, 4000), cleanText(b.prizes, 1000), deadline];
   if (id) {
     const { rows: cur } = await query('SELECT status FROM tournaments WHERE id=$1', [id]); if (!cur[0]) throw new HttpError(404, 'We could not find that tournament.');
     if (!['draft', 'registration_open'].includes(cur[0].status)) throw new HttpError(409, 'This tournament has already started, so its details are locked.');
@@ -47,7 +51,13 @@ async function setStatus(id, status, user) {
   const { rows } = await query('SELECT status FROM tournaments WHERE id=$1', [id]); if (!rows[0]) throw new HttpError(404, 'We could not find that tournament.');
   if (user.role === 'staff' && status !== 'draft') throw new HttpError(403, 'Forbidden', 'FORBIDDEN'); // staff can only prepare drafts
   if (!(FLOW[rows[0].status] || []).includes(status)) throw new HttpError(409, 'That change is not possible at this stage.');
-  const { rows: u } = await query('UPDATE tournaments SET status=$2 WHERE id=$1 RETURNING *', [id, status]); realtime.publish('public:availability', 'tournament.changed', { id }); return u[0];
+  const { rows: u } = await query('UPDATE tournaments SET status=$2 WHERE id=$1 RETURNING *', [id, status]);
+  if (status === 'cancelled') {
+    await query(`UPDATE bookings SET status='cancelled', cancel_reason='Tournament cancelled', cancelled_at=now(), updated_at=now() WHERE status IN ('pending','confirmed') AND starts_at > now() AND tournament_match_id IN (SELECT id FROM matches WHERE tournament_id=$1)`, [id]);
+    await query(`UPDATE payments SET status='rejected', reject_reason='Tournament cancelled', updated_at=now() WHERE status='unpaid' AND tournament_entry_id IN (SELECT id FROM tournament_entries WHERE tournament_id=$1)`, [id]);
+    realtime.publish('public:availability', 'availability.changed', {}); realtime.publish('staffside', 'booking.changed', {});
+  }
+  realtime.publish('public:availability', 'tournament.changed', { id }); return u[0];
 }
 /** Player joins solo or with a partner (partner must be an added player). Uses waitlist when full. Creates a payment for the QR flow. */
 async function register(tournamentId, userId, partnerPlayerId = null) {
@@ -87,14 +97,21 @@ async function decideEntry(entryId, status) {
     const { rows } = await db.query('SELECT e.*, t.max_slots, t.status AS tstatus FROM tournament_entries e JOIN tournaments t ON t.id=e.tournament_id WHERE e.id=$1 FOR UPDATE OF e', [entryId]); const e = rows[0]; if (!e) throw new HttpError(404, 'We could not find that entry.');
     if (!['draft', 'registration_open', 'registration_closed'].includes(e.tstatus)) throw new HttpError(409, 'The tournament has already started.');
     if (status === 'approved') { const { rows: c } = await db.query(`SELECT count(*)::int AS n FROM tournament_entries WHERE tournament_id=$1 AND status='approved' AND id<>$2`, [e.tournament_id, entryId]); if (c[0].n >= e.max_slots) throw new HttpError(409, 'All slots are taken. Waitlist this entry instead.'); }
-    const { rows: u } = await db.query('UPDATE tournament_entries SET status=$2 WHERE id=$1 RETURNING *', [entryId, status], undefined);
+    const { rows: u } = await db.query('UPDATE tournament_entries SET status=$2 WHERE id=$1 RETURNING *', [entryId, status]);
+    if (status === 'rejected') await db.query(`UPDATE payments SET status='rejected', reject_reason='Entry not accepted', updated_at=now() WHERE tournament_entry_id=$1 AND status='unpaid'`, [entryId]);
     const { rows: pl } = await db.query('SELECT user_id FROM players WHERE id=$1', [e.player_id]);
-    return { entry: u[0], userId: pl[0] && pl[0].user_id };
-  }).then(async r => { if (r.userId) await notification.notify(r.userId, `Tournament entry ${status}`, `Your tournament entry was ${status}.`, 'tournament'); return r.entry; });
+    return { entry: u[0], userId: pl[0] && pl[0].user_id, freed: ['pending', 'approved'].includes(e.status) && ['rejected', 'waitlisted'].includes(status) };
+  }).then(async r => {
+    if (r.userId) await notification.notify(r.userId, `Tournament entry ${status}`, `Your tournament entry was ${status}.`, 'tournament');
+    if (r.freed) await promoteWaitlist(r.entry.tournament_id, entryId);
+    return r.entry;
+  });
 }
 /** After someone withdraws or is rejected, promote the first waitlisted entry. */
-async function promoteWaitlist(tournamentId) {
-  const { rows } = await query(`SELECT e.id, e.player_id, t.entry_fee FROM tournament_entries e JOIN tournaments t ON t.id=e.tournament_id WHERE e.tournament_id=$1 AND e.status='waitlisted' ORDER BY e.created_at LIMIT 1`, [tournamentId]);
+async function promoteWaitlist(tournamentId, exceptEntryId = null) {
+  const { rows: ts } = await query(`SELECT status FROM tournaments WHERE id=$1`, [tournamentId]);
+  if (!ts[0] || !['registration_open', 'registration_closed'].includes(ts[0].status)) return null;
+  const { rows } = await query(`SELECT e.id, e.player_id, t.entry_fee FROM tournament_entries e JOIN tournaments t ON t.id=e.tournament_id WHERE e.tournament_id=$1 AND e.status='waitlisted' AND ($2::text IS NULL OR e.id<>$2) ORDER BY e.created_at LIMIT 1`, [tournamentId, exceptEntryId]);
   if (!rows[0]) return null; await query(`UPDATE tournament_entries SET status='pending' WHERE id=$1`, [rows[0].id]);
   if (Number(rows[0].entry_fee) > 0) await payment.createFor({ entryId: rows[0].id, playerId: rows[0].player_id, amount: rows[0].entry_fee });
   const { rows: u } = await query('SELECT user_id FROM players WHERE id=$1', [rows[0].player_id]); if (u[0]) await notification.notify(u[0].user_id, 'A spot opened up', 'You moved off the waitlist. Please pay your entry fee.', 'tournament');
@@ -102,7 +119,9 @@ async function promoteWaitlist(tournamentId) {
 }
 async function withdraw(entryId, userId) {
   const { rows } = await query(`UPDATE tournament_entries e SET status='withdrawn' FROM players p WHERE e.id=$1 AND p.id=e.player_id AND p.user_id=$2 AND e.status IN ('pending','approved','waitlisted') RETURNING e.*`, [entryId, userId]);
-  if (!rows[0]) throw new HttpError(404, 'We could not find that entry.'); await promoteWaitlist(rows[0].tournament_id); return rows[0];
+  if (!rows[0]) throw new HttpError(404, 'We could not find that entry.');
+  await query(`UPDATE payments SET status='rejected', reject_reason='Entry withdrawn', updated_at=now() WHERE tournament_entry_id=$1 AND status='unpaid'`, [entryId]);
+  await promoteWaitlist(rows[0].tournament_id); return rows[0];
 }
 /** Matches with Date, Time, Court name/number (rule E). Guests see public tournaments only. */
 async function matches(tournamentId) {

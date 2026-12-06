@@ -1,7 +1,8 @@
 import { useId, useState } from 'react';
 import { Upload } from '../lib/icons';
-// JPG/PNG up to 5 MB, previewed before saving. The server re-checks the real file type.
-export default function FileUpload({ label, helper, error, onChange, accept = 'image/jpeg,image/png', maxMb = 5 }) {
+import { MAX_UPLOAD_MB } from '../lib/api';
+// JPG/PNG are previewed before saving; the server re-checks the real file type.
+export default function FileUpload({ label, helper, error, onChange, accept = 'image/jpeg,image/png', maxMb = MAX_UPLOAD_MB }) {
   const id = useId(); const [preview, setPreview] = useState(null); const [err, setErr] = useState(null);
   const pick = e => { const f = e.target.files?.[0]; if (!f) return; if (!['image/jpeg', 'image/png'].includes(f.type)) { setErr('Please choose a JPG or PNG picture.'); return; } if (f.size > maxMb * 1024 * 1024) { setErr(`That picture is too big. Use one under ${maxMb} MB.`); return; } setErr(null); setPreview(URL.createObjectURL(f)); onChange(f); };
   return <div><label htmlFor={id} className="block font-medium mb-1">{label}</label>

@@ -1,6 +1,6 @@
 import { CheckCircle2, Clock, XCircle, AlertTriangle, Ban, Info } from '../lib/icons';
 // Every status shows a colour, an icon AND a word, so nobody depends on colour alone.
-const TONES = { green: 'bg-court/15 text-court dark:text-volt', blue: 'bg-blue-court/15 text-blue-court dark:text-[#7DB9F5]', orange: 'bg-clay/15 text-clay', red: 'bg-alert/15 text-alert', slate: 'bg-slate-dn/15 text-slate-dn dark:text-[#A9B8C7]' };
+const TONES = { green: 'bg-court/15 text-court', blue: 'bg-blue-court/15 text-blue-court', orange: 'bg-clay/15 text-clay', red: 'bg-alert/15 text-alert', slate: 'bg-slate-dn/15 text-slate-dn' };
 const ICON = { green: CheckCircle2, blue: Info, orange: Clock, red: XCircle, slate: Ban, warn: AlertTriangle };
 const MAP = {
   pending: ['Held for you', 'orange'], confirmed: ['You are booked', 'green'], cancelled: ['Cancelled', 'red'], completed: ['Done', 'green'], no_show: ['Did not show', 'red'], expired: ['Hold ended', 'slate'],

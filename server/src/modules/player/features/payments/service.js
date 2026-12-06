@@ -1,7 +1,6 @@
 const { query } = require('../../../../config/db');
 const payment = require('../../../../shared/services/payment');
 const qr = require('../../../../shared/services/qr');
-const upload = require('../../../../middleware/upload');
 const tz = require('../../../../config/timezone');
 const { HttpError, cleanText } = require('../../../../shared/utils');
 const VIEW = `SELECT pay.id, pay.amount, pay.status, pay.reference_code, pay.reject_reason, pay.proof_path IS NOT NULL AS has_proof, pay.created_at, pay.booking_id,
@@ -16,4 +15,4 @@ exports.proof = async (id, user, file, body) => {
   return { ok: true, message: 'Thank you. Waiting for staff to check your payment.' };
 };
 exports.payAtCourt = async (id, user) => { const { rows } = await query(`SELECT 1 FROM payments pay JOIN players p ON p.id=pay.player_id WHERE pay.id=$1 AND p.user_id=$2`, [id, user.id]); if (!rows[0]) throw new HttpError(404, 'We could not find that payment.'); await payment.payAtCourt(id); return { ok: true, message: 'You are booked. Please pay at the front desk when you arrive.' }; };
-exports.qrFile = async qrId => { const { rows } = await query('SELECT image_path FROM payment_qr_codes WHERE id=$1 AND enabled AND archived_at IS NULL', [qrId]); if (!rows[0]) throw new HttpError(404, 'Not found'); return upload.absolute(rows[0].image_path); };
+exports.qrFile = async qrId => { const { rows } = await query('SELECT image_path FROM payment_qr_codes WHERE id=$1 AND enabled AND archived_at IS NULL', [qrId]); if (!rows[0]) throw new HttpError(404, 'Not found'); return rows[0].image_path; };

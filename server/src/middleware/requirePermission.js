@@ -9,4 +9,4 @@ module.exports = key => async (req, res, next) => {
     next(new HttpError(403, 'Forbidden', 'FORBIDDEN'));
   } catch (e) { next(e); }
 };
-module.exports.has = async (user, key) => { if (['admin', 'super_admin'].includes(user.role)) return true; const { rows } = await query('SELECT permissions FROM staff_profiles WHERE user_id=$1', [user.id]); return !!(rows[0] && rows[0].permissions && rows[0].permissions[key] === true); };
+module.exports.has = async (user, key) => { if (['admin', 'super_admin'].includes(user.role)) return true; const { rows } = await query('SELECT permissions FROM staff_profiles WHERE user_id=$1 AND archived_at IS NULL', [user.id]); return !!(rows[0] && rows[0].permissions && rows[0].permissions[key] === true); };

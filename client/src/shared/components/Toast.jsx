@@ -11,7 +11,7 @@ export function ToastProvider({ children }) {
   const value = useMemo(() => ({ ok, error, notification }), [ok, error, notification]);
   return <Ctx.Provider value={value}>{children}
     <div className="fixed z-[70] bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 w-[min(92vw,420px)] space-y-2" aria-live="polite">
-      {items.map(i => <div key={i.id} className={`toast-enter flex items-center gap-3 rounded-card px-4 py-3 shadow-card ${i.tone === 'err' ? 'bg-alert text-alert-ink' : 'bg-navy text-white dark:bg-court'}`}>
+      {items.map(i => <div key={i.id} className={`toast-enter flex items-center gap-3 rounded-card px-4 py-3 shadow-card ${i.tone === 'err' ? 'bg-alert text-alert-ink' : 'bg-navy text-white'}`}>
         {i.onClick ? <button type="button" onClick={() => { i.onClick(); close(i.id); }} className="flex flex-1 items-start gap-3 text-left">
           <Bell size={20} aria-hidden="true" /><span className="min-w-0 flex-1"><span className="block font-semibold">{i.text}</span>{i.body && <span className="block text-sm opacity-90">{i.body}</span>}</span>
         </button> : <>{i.tone === 'err' ? <XCircle size={20} aria-hidden="true" /> : <CheckCircle2 size={20} aria-hidden="true" />}<span className="flex-1">{i.text}</span></>}

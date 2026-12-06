@@ -1,5 +1,5 @@
 ﻿const bcrypt = require('bcryptjs');
-const { authenticator } = require('otplib');
+const { generateSecret, generateURI, verifySync } = require('otplib');
 const { query } = require('../../config/db');
 const env = require('../../config/env');
 const settings = require('./settings');
@@ -11,8 +11,6 @@ const { FRIENDLY } = require('../constants');
 const notification = require('./notification');
 const sms = require('./sms');
 const GENERIC = new HttpError(401, 'Invalid credentials', 'INVALID_CREDENTIALS');
-authenticator.options = { window: 1 };
-
 async function findUser(identifier, clubId = null, roles = null) {
   const id = String(identifier || '').trim(); if (!id) return null;
   const mobile = normalizeMobile(id); const email = isEmail(id) ? id.toLowerCase() : null;
@@ -77,20 +75,26 @@ async function requestOtp(contact, purpose, req) {
     const code = otpCode();
     await query(`UPDATE otp_codes SET used_at=now() WHERE user_id=$1 AND used_at IS NULL AND purpose=$2`, [u.id, purpose]);
     await query(`INSERT INTO otp_codes (user_id, code_hash, purpose, expires_at) VALUES ($1,$2,$3,now()+interval '10 minutes')`, [u.id, sha256(code + u.id), purpose]);
-    if (u.email) {
-      await notification.notify(u.id, 'Your DinkNest code', `Your code is ${code}. It works for 10 minutes. If you did not ask for it, ignore this message.`, 'otp', undefined, { forceEmail: true });
-    } else if (sms.isConfigured()) {
+    // Deliver by email when SMTP is set up, otherwise by SMS when Twilio is set up. The code itself is never stored in plain text
+    // (not in otp_codes, not in the in-app notifications table).
+    let channel = null;
+    if (u.email && notification.canEmail()) {
+      try {
+        await notification.sendEmail(u.email, 'Your DinkNest code', `Your code is ${code}. It works for 10 minutes. If you did not ask for it, ignore this message.`);
+        channel = 'email';
+      } catch (error) { console.error('OTP email delivery failed:', error.message); }
+    }
+    if (!channel && u.mobile && sms.isConfigured()) {
       try {
         await sms.send(u.mobile, `DinkNest code ${code}. It works for 10 minutes. If you did not ask for it, ignore this message.`);
-      } catch (error) {
-        console.error('SMS OTP delivery failed:', error.message);
-      }
-    } else if (!env.isProd && !env.sms.provider) {
-      console.log(`[sms stub] to ${u.mobile}: DinkNest code ${code}`);
-    } else {
-      console.error('SMS OTP was not sent because Twilio SMS is not configured.');
+        channel = 'mobile';
+      } catch (error) { console.error('SMS OTP delivery failed:', error.message); }
     }
-    if (!u.email) await query('INSERT INTO notifications (user_id, title, body, kind) VALUES ($1,$2,$3,$4)', [u.id, 'Your DinkNest code', 'A code was sent to your mobile number.', 'otp']);
+    if (!channel) {
+      if (!env.isProd) { console.log(`[otp stub] to ${u.email || u.mobile}: DinkNest code ${code}`); channel = u.email ? 'email' : 'mobile'; }
+      else console.error('The OTP was not sent: configure SMTP (email) or Twilio (SMS) delivery.');
+    }
+    if (channel) await query('INSERT INTO notifications (club_id, user_id, title, body, kind) VALUES (COALESCE($5, (SELECT club_id FROM users WHERE id=$1)),$1,$2,$3,$4)', [u.id, 'Your DinkNest code', `A code was sent to your ${channel === 'email' ? 'email' : 'mobile number'}.`, 'otp', clubId]);
   }
   await audit(req, 'otp.requested', 'user', eligible ? u.id : null, { purpose, club_id: clubId });
   return { message: 'If the club has this contact on file, a code is on its way. Otherwise, ask the club front desk to add you.' };
@@ -110,10 +114,23 @@ async function verifyOtp(contact, code, password, purpose, req) {
   return u;
 }
 // ---- Super Admin second factor ----
-const setupTokens = new Map(); // setupToken -> { userId, exp } (single-instance; use Redis if you scale out)
-const newSetupToken = userId => { const t = require('crypto').randomBytes(24).toString('hex'); setupTokens.set(t, { userId, exp: Date.now() + 10 * 60000 }); return t; };
-function takeSetup(t) { const s = setupTokens.get(t); if (!s || s.exp < Date.now()) { setupTokens.delete(t); throw GENERIC; } return s; }
-const totpVerify = (secret, code) => { try { return authenticator.check(String(code || '').replace(/\s/g, ''), secret); } catch { return false; } };
-const totpNew = email => { const secret = authenticator.generateSecret(); return { secret, uri: authenticator.keyuri(email || 'super-admin', env.totpIssuer, secret) }; };
+// Setup tokens are stored hashed in otp_codes so the first-login flow also works when requests land on different server
+// instances (Vercel Functions). They expire after 10 minutes and are spent when the setup is finished.
+const SETUP_PURPOSE = 'super_admin_setup';
+async function newSetupToken(userId) {
+  const t = require('crypto').randomBytes(24).toString('hex');
+  await query(`UPDATE otp_codes SET used_at=now() WHERE user_id=$1 AND purpose=$2 AND used_at IS NULL`, [userId, SETUP_PURPOSE]);
+  await query(`INSERT INTO otp_codes (user_id, code_hash, purpose, expires_at) VALUES ($1,$2,$3,now()+interval '10 minutes')`, [userId, sha256(t), SETUP_PURPOSE]);
+  return t;
+}
+async function takeSetup(t) {
+  if (typeof t !== 'string' || !t) throw GENERIC;
+  const { rows } = await query(`SELECT o.id, o.user_id FROM otp_codes o JOIN users u ON u.id=o.user_id WHERE o.code_hash=$1 AND o.purpose=$2 AND o.used_at IS NULL AND o.expires_at > now() AND u.role='super_admin' AND u.status='active' LIMIT 1`, [sha256(t), SETUP_PURPOSE]);
+  if (!rows[0]) throw GENERIC;
+  return { userId: rows[0].user_id, id: rows[0].id };
+}
+const finishSetup = async t => { await query(`UPDATE otp_codes SET used_at=now() WHERE code_hash=$1 AND purpose=$2`, [sha256(String(t || '')), SETUP_PURPOSE]); };
+const totpVerify = (secret, code) => { try { return verifySync({ secret, token: String(code || '').replace(/\s/g, ''), epochTolerance: 1 }).valid; } catch { return false; } };
+const totpNew = email => { const secret = generateSecret(); return { secret, uri: generateURI({ issuer: env.totpIssuer, label: email || 'super-admin', secret }) }; };
 const meInfo = async user => ({ id: user.id, role: user.role, name: (await profileName(user)).display, features: await feature.enabledMap(user.clubId || undefined), mustChangePassword: user.mustChangePassword, clubId: user.clubId });
-module.exports = { checkPassword, openSession, changePassword, requestOtp, verifyOtp, passwordProblem, newSetupToken, takeSetup, totpVerify, totpNew, findUser, profileName, meInfo, FRIENDLY, cleanText };
+module.exports = { checkPassword, openSession, changePassword, requestOtp, verifyOtp, passwordProblem, newSetupToken, takeSetup, finishSetup, totpVerify, totpNew, findUser, profileName, meInfo, FRIENDLY, cleanText };

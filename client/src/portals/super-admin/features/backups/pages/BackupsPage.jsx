@@ -6,6 +6,7 @@ import PageHeader from '../../../../../shared/components/PageHeader';
 import DataList from '../../../../../shared/components/DataList';
 import Card from '../../../../../shared/components/Card';
 import Button from '../../../../../shared/components/Button';
+const blobBackupUploads = import.meta.env.VITE_BLOB_BACKUPS === true;
 export default function BackupsPage() {
   const toast = useToast(); const { data, loading, error, reload } = useApi('/api/super-admin/backups'); const [busy, setBusy] = useState(false);
   const [restoring, setRestoring] = useState(false); const fileRef = useRef(null);
@@ -26,9 +27,9 @@ export default function BackupsPage() {
   };
   return <><PageHeader title="Backups" subtitle="Full-system backups include the database and private uploaded files. Admins can send club-only backups to you through Messages." action={{ label: 'Create a full backup now', onClick: make, loading: busy }} />
     <Card className="mb-4 space-y-3">
-      <div><h2 className="font-semibold">Restore a full system</h2><p className="muted mt-1">Imports replace the current database after validation and create a safety backup first. Existing storage files are preserved; files included in the backup are restored. Older database-only .db backups are also accepted, but cannot restore uploaded files that were not in that backup.</p></div>
+      <div><h2 className="font-semibold">Restore a full system</h2><p className="muted mt-1">Imports replace the current database after validation and create a safety backup first. Existing storage files are preserved; files included in the backup are restored.{blobBackupUploads ? ' On Vercel, choose a DinkNest .dnbackup.gz archive (up to 512 MB); it uploads directly to private Blob storage.' : ' Older database-only .db backups are also accepted, but cannot restore uploaded files that were not in that backup.'}</p></div>
       <div className="flex flex-wrap items-center gap-2">
-        <input ref={fileRef} type="file" accept=".db,.gz,.dnbackup.gz,application/gzip,application/x-sqlite3" aria-label="Choose a full system backup" />
+        <input ref={fileRef} type="file" accept={blobBackupUploads ? '.gz,.dnbackup.gz,application/gzip' : '.db,.gz,.dnbackup.gz,application/gzip,application/x-sqlite3'} aria-label="Choose a full system backup" />
         <Button variant="secondary" loading={restoring} onClick={restore}>Validate and restore</Button>
       </div>
     </Card>

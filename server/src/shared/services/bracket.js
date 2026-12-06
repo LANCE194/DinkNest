@@ -82,12 +82,12 @@ async function resolveByes(db, tid) {
 /** Find the earliest free (court, hour) for a match; respects rest time and player conflicts. */
 async function assignSlot(db, t, m, notBefore, courts, cfg, hours = 1) {
   const rest = cfg.tournament_rest_minutes * 60000; const players = await playersOf(db, [m.entry_a, m.entry_b]);
-  let day = tz.manilaDate(new Date(Math.max(notBefore.getTime(), tz.manilaToUtc(t.starts_on.toString().slice(0, 10)).getTime())));
+  let day = tz.manilaDate(new Date(Math.max(notBefore.getTime(), tz.manilaToUtc(t.starts_on.toString().slice(0, 10)).getTime(), Date.now())));
   for (let d = 0; d < 21; d++) {
     for (const c of courts) {
       const open = Number(String(c.opens_at).slice(0, 2)), close = Number(String(c.closes_at).slice(0, 2));
       for (let h = open; h + hours <= close; h++) {
-        const s = tz.manilaToUtc(day, String(h).padStart(2, '0') + ':00'); if (s < notBefore) continue; const e = new Date(s.getTime() + hours * HOUR);
+        const s = tz.manilaToUtc(day, String(h).padStart(2, '0') + ':00'); if (s < notBefore || s.getTime() <= Date.now()) continue; /* never schedule into hours that already passed */ const e = new Date(s.getTime() + hours * HOUR);
         if (players.length) {
           const { rows } = await db.query(`SELECT 1 FROM matches mm JOIN tournament_entries ea ON ea.id=mm.entry_a LEFT JOIN tournament_entries eb ON eb.id=mm.entry_b
             WHERE mm.id<>$1 AND mm.starts_at IS NOT NULL AND mm.starts_at < $3 AND mm.ends_at > $2
@@ -170,7 +170,7 @@ async function enterScores(matchId, games, user) {
     for (const nid of [m.next_match_id, m.loser_next_match_id].filter(Boolean)) await fixConflicts(db, nid);
     const { rows: left } = await db.query(`SELECT 1 FROM matches WHERE tournament_id=$1 AND status<>'completed' AND NOT (is_bye AND entry_a IS NULL AND entry_b IS NULL) LIMIT 1`, [m.tournament_id]);
     if (!left.length && m.tournament_id) await db.query(`UPDATE tournaments SET status='completed' WHERE id=$1`, [m.tournament_id]);
-    return { winner, tournamentId: m.tournament_id };
+    return { winner, tournamentId: m.tournament_id, wasDone };
   });
   realtime.publish('scores', 'bracket.changed', { tournament_id: out.tournamentId, match_id: matchId });
   realtime.publish('public:availability', 'score.updated', { tournament_id: out.tournamentId });

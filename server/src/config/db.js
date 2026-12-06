@@ -7,11 +7,22 @@ const { AsyncLocalStorage } = require('async_hooks');
 const { randomUUID } = require('crypto');
 const env = require('./env');
 
-let driver = 'better-sqlite3', Database;
-try { Database = require('better-sqlite3'); } catch { driver = 'node:sqlite'; ({ DatabaseSync: Database } = require('node:sqlite')); } // built-in fallback (Node 22+) when the package is not installed
-if (env.databaseFile !== ':memory:') fs.mkdirSync(path.dirname(env.databaseFile), { recursive: true });
-const db = new Database(env.databaseFile);
-for (const p of ['journal_mode = WAL', 'foreign_keys = ON', 'busy_timeout = 5000', 'synchronous = NORMAL']) db.exec(`PRAGMA ${p}`);
+const remote = Boolean(env.tursoDatabaseUrl);
+let driver = 'better-sqlite3', Database, db = null, remoteClient = null;
+if (env.isVercel && (!env.tursoDatabaseUrl || !env.tursoAuthToken)) {
+  throw new Error('Set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN for the Vercel API deployment.');
+}
+if (remote) {
+  const { createClient } = require('@libsql/client');
+  remoteClient = createClient({ url: env.tursoDatabaseUrl, authToken: env.tursoAuthToken || undefined });
+  driver = 'turso';
+} else {
+  if (env.isVercel) throw new Error('Set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN for the Vercel API deployment.');
+  try { Database = require('better-sqlite3'); } catch { driver = 'node:sqlite'; ({ DatabaseSync: Database } = require('node:sqlite')); } // built-in fallback (Node 22+) when the package is not installed
+  if (env.databaseFile !== ':memory:') fs.mkdirSync(path.dirname(env.databaseFile), { recursive: true });
+  db = new Database(env.databaseFile);
+  for (const p of ['journal_mode = WAL', 'foreign_keys = ON', 'busy_timeout = 5000', 'synchronous = NORMAL']) db.exec(`PRAGMA ${p}`);
+}
 
 const ISO_NOW = `strftime('%Y-%m-%dT%H:%M:%fZ','now')`;
 const UUID = `lower(hex(randomblob(4))||'-'||hex(randomblob(2))||'-4'||substr(hex(randomblob(2)),2)||'-'||substr('89ab',abs(random())%4+1,1)||substr(hex(randomblob(2)),2)||'-'||hex(randomblob(6)))`;
@@ -59,20 +70,56 @@ function fail(e) { // keep the Postgres error codes the services check for
   else if (/FOREIGN KEY/i.test(e.message)) e.code = '23503';
   return e;
 }
-const READS = /^\s*(select|with|pragma|values)\b|\breturning\b/i; const cache = new Map();
+const READS = /^\s*(select|with|values)\b|\breturning\b/i; const cache = new Map();
 function run(text, params) {
   const { sql, args } = translate(text, params);
   try {
     let st = cache.get(sql); if (!st) { st = db.prepare(sql); if (cache.size > 500) cache.clear(); cache.set(sql, st); }
-    if (READS.test(sql)) return { rows: st.all(...args).map(mapRow) };
+    if (READS.test(sql) || (/^\s*pragma\b/i.test(sql) && !/^\s*pragma\s+[\w.]+\s*=/i.test(sql))) return { rows: st.all(...args).map(mapRow) };
     const r = st.run(...args); return { rows: [], rowCount: r.changes };
   } catch (e) { throw fail(e); }
+}
+function remoteRows(result) {
+  return result.rows.map(row => {
+    const values = {};
+    for (let i = 0; i < result.columns.length; i += 1) {
+      const column = result.columns[i];
+      values[column] = row[column] === undefined ? row[i] : row[column];
+    }
+    return mapRow(values);
+  });
+}
+async function runRemote(text, params, executor = remoteClient) {
+  const { sql, args } = translate(text, params);
+  const result = await executor.execute({ sql, args });
+  return { rows: remoteRows(result), rowCount: result.rowsAffected || 0 };
 }
 // One connection, so transactions are serialised: other requests wait while one is open (code inside the transaction keeps using it).
 const als = new AsyncLocalStorage(); let active = null;
 const idle = async () => { while (active) await active.catch(() => {}); };
-async function query(text, params) { if (!als.getStore()) await idle(); return run(text, params); }
+async function query(text, params) {
+  if (remote) {
+    const transaction = als.getStore();
+    return runRemote(text, params, transaction || remoteClient);
+  }
+  if (!als.getStore()) await idle();
+  return run(text, params);
+}
 async function tx(fn) {
+  if (remote) {
+    const parent = als.getStore();
+    if (parent) return fn({ query: (text, params) => runRemote(text, params, parent), release() {} });
+    const transaction = await remoteClient.transaction('write');
+    const client = { query: (text, params) => runRemote(text, params, transaction), release() {} };
+    try {
+      const out = await als.run(transaction, () => fn(client));
+      await transaction.commit();
+      return out;
+    } catch (e) {
+      try { await transaction.rollback(); } catch { /* transaction may already be closed */ }
+      throw e;
+    }
+  }
   const client = { query: async (t, p) => run(t, p), release() {} };
   if (als.getStore()) return fn(client); // nested: join the open transaction
   while (active) await active.catch(() => {});
@@ -85,6 +132,7 @@ async function tx(fn) {
   finally { active = null; release(); }
 }
 async function withExclusiveConnection(fn) {
+  if (remote) throw new Error('Exclusive SQLite access is not available with the Turso database driver.');
   if (als.getStore()) throw new Error('An exclusive connection cannot be opened inside a transaction.');
   while (active) await active.catch(() => {});
   let release; active = new Promise(r => { release = r; });
@@ -92,6 +140,6 @@ async function withExclusiveConnection(fn) {
   finally { active = null; release(); }
 }
 /** Run a script with several statements (schema, seeds). */
-const exec = sql => db.exec(expand(sql));
-const pool = { query, end: async () => db.close() };
+const exec = sql => remote ? remoteClient.executeMultiple(expand(sql)) : db.exec(expand(sql));
+const pool = { query, end: async () => remote ? remoteClient.close() : db.close() };
 module.exports = { query, tx, withExclusiveConnection, exec, pool, db, driver, translate, expand, uuid: randomUUID };

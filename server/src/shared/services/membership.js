@@ -20,7 +20,7 @@ async function savePlan(b, id = null) {
 const archivePlan = async id => { await query('UPDATE membership_plans SET archived_at=now(), active=false WHERE id=$1', [id]); };
 async function members({ q = '', plan = '', status = '', level = '', expiringDays = null } = {}) {
   await refreshStatuses();
-  const { rows } = await query(`SELECT m.*, pl.name AS plan_name, pl.discount_percent, p.first_name, p.last_name, p.skill_level, p.rating, u.mobile, u.email FROM memberships m JOIN players p ON p.id=m.player_id JOIN users u ON u.id=p.user_id JOIN membership_plans pl ON pl.id=m.plan_id
+  const { rows } = await query(`SELECT m.*, pl.name AS plan_name, pl.discount_percent, (SELECT pay.status FROM payments pay WHERE pay.membership_id=m.id ORDER BY pay.created_at DESC LIMIT 1) AS payment_status, p.first_name, p.last_name, p.skill_level, p.rating, u.mobile, u.email FROM memberships m JOIN players p ON p.id=m.player_id JOIN users u ON u.id=p.user_id JOIN membership_plans pl ON pl.id=m.plan_id
     WHERE m.archived_at IS NULL AND ($1='' OR lower(p.first_name||' '||p.last_name) LIKE '%'||lower($1)||'%') AND ($2='' OR pl.id::text=$2) AND ($3='' OR m.status::text=$3) AND ($4='' OR p.skill_level=$4)
     AND ($5::int IS NULL OR m.expires_on <= current_date + $5::int) ORDER BY m.expires_on`, [q, plan, status, level, expiringDays]);
   return rows;
@@ -35,6 +35,7 @@ async function refreshStatuses() {
 async function addMembership(playerId, planId, db = null, payInfo = {}) {
   const run = async c => {
     const { rows: pl } = await c.query('SELECT * FROM membership_plans WHERE id=$1 AND archived_at IS NULL', [planId]); if (!pl[0]) throw new HttpError(404, 'We could not find that plan.');
+    const { rows: pp } = await c.query('SELECT id FROM players WHERE id=$1 AND archived_at IS NULL', [playerId]); if (!pp[0]) throw new HttpError(404, 'We could not find that player.');
     const { rows: cur } = await c.query(`SELECT expires_on FROM memberships WHERE player_id=$1 AND status IN ('active','expiring') AND archived_at IS NULL ORDER BY expires_on DESC LIMIT 1`, [playerId]);
     const start = cur[0] && cur[0].expires_on >= tz.manilaDate(new Date()) ? cur[0].expires_on : tz.manilaDate(new Date()); // renew continues from the old expiry
     const exp = new Date(new Date(start + 'T00:00:00Z').getTime() + pl[0].duration_days * 86400000).toISOString().slice(0, 10);
@@ -51,7 +52,8 @@ async function sendReminders() {
   for (const r of rows) { await notification.notify(r.user_id, 'Your membership ends soon', `Your ${r.name} membership ends on ${tz.formatDate(r.expires_on + 'T00:00:00+08:00')}. Renew to keep your member discount.`, 'membership'); await query('UPDATE memberships SET reminder_sent_at=now() WHERE id=$1', [r.id]); }
   return rows.length;
 }
-const myMembership = async playerId => { await refreshStatuses(); return (await query(`SELECT m.*, pl.name AS plan_name, pl.discount_percent, pl.perks, pl.priority_booking FROM memberships m JOIN membership_plans pl ON pl.id=m.plan_id WHERE m.player_id=$1 AND m.archived_at IS NULL ORDER BY m.expires_on DESC LIMIT 1`, [playerId])).rows[0] || null; };
+const myMembership = async playerId => { await refreshStatuses(); return (await query(`SELECT m.*, pl.name AS plan_name, pl.discount_percent, pl.perks, pl.priority_booking FROM memberships m JOIN membership_plans pl ON pl.id=m.plan_id WHERE m.player_id=$1 AND m.archived_at IS NULL
+  ORDER BY (m.status IN ('active','expiring')) DESC, m.expires_on DESC LIMIT 1`, [playerId])).rows[0] || null; };
 async function checkIn(playerId, user, method = 'name', bookingId = null) {
   const { rows: p } = await query(`SELECT id, first_name, last_name, status FROM players WHERE id=$1 AND archived_at IS NULL`, [playerId]); if (!p[0]) throw new HttpError(404, 'We could not find that player.');
   if (p[0].status === 'suspended') throw new HttpError(409, 'This player is suspended. Please check with the admin.');

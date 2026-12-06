@@ -9,6 +9,7 @@ const list = async ({ publicOnly = false, includeArchived = false, q = '', statu
   return rows;
 };
 const FIELDS_ADMIN = ['court_number', 'name', 'type', 'surface', 'hourly_rate', 'peak_rate', 'offpeak_rate', 'status', 'opens_at', 'closes_at', 'peak_start', 'peak_end', 'weekend_all_day_peak'];
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const FIELDS_STAFF = ['name', 'type', 'surface', 'status', 'opens_at', 'closes_at']; // staff: details and status only, no prices, no delete
 function check(b, partial) {
   const e = {};
@@ -17,7 +18,9 @@ function check(b, partial) {
   for (const k of ['hourly_rate', 'peak_rate', 'offpeak_rate']) if (b[k] !== undefined && (Number.isNaN(Number(b[k])) || Number(b[k]) < 0)) e[k] = 'Use an amount like 400.00.';
   if (b.type !== undefined && !['indoor', 'outdoor'].includes(b.type)) e.type = 'Choose indoor or outdoor.';
   if (b.status !== undefined && !['available', 'maintenance', 'closed'].includes(b.status)) e.status = 'Choose available, maintenance or closed.';
-  if (b.opens_at && b.closes_at && b.opens_at >= b.closes_at) e.closes_at = 'Closing time must be later than opening time.';
+  for (const k of ['opens_at', 'closes_at', 'peak_start', 'peak_end']) if (b[k] !== undefined && b[k] !== null && b[k] !== '' && !TIME.test(String(b[k]).slice(0, 5))) e[k] = 'Use a time like 06:00.';
+  if (b.opens_at && b.closes_at && !e.opens_at && !e.closes_at && String(b.opens_at).slice(0, 5) >= String(b.closes_at).slice(0, 5)) e.closes_at = 'Closing time must be later than opening time.';
+  if (b.peak_start && b.peak_end && !e.peak_start && !e.peak_end && String(b.peak_start).slice(0, 5) >= String(b.peak_end).slice(0, 5)) e.peak_end = 'Peak must end after it starts.';
   if (Object.keys(e).length) throw Object.assign(new HttpError(422, 'Please fix the highlighted fields.', 'VALIDATION'), { fields: e });
 }
 async function create(b) {
@@ -45,7 +48,7 @@ async function setArchived(id, archived) {
   const { rows } = await query('UPDATE courts SET archived_at = CASE WHEN $2 THEN now() ELSE NULL END, updated_at=now() WHERE id=$1 RETURNING *', [id, archived]);
   if (!rows[0]) throw new HttpError(404, 'We could not find that court.'); return rows[0];
 }
-const setPhoto = async (id, path) => (await query('UPDATE courts SET photo_path=$2, updated_at=now() WHERE id=$1 RETURNING *', [id, path])).rows[0];
+const setPhoto = async (id, path) => { const { rows } = await query('UPDATE courts SET photo_path=$2, updated_at=now() WHERE id=$1 AND archived_at IS NULL RETURNING *', [id, path]); if (!rows[0]) throw new HttpError(404, 'We could not find that court.'); return rows[0]; };
 async function blocks(courtId = null) {
   const { rows } = await query(`SELECT b.*, c.name AS court_name, c.court_number FROM court_blocks b JOIN courts c ON c.id=b.court_id WHERE b.archived_at IS NULL AND b.ends_at > now() ${courtId ? 'AND b.court_id=$1' : ''} ORDER BY b.starts_at`, courtId ? [courtId] : []);
   return rows.map(r => ({ ...r, date_label: tz.formatDate(r.starts_at), time_label: tz.formatRange(r.starts_at, r.ends_at), court_label: `${r.court_name} (Court ${r.court_number})` }));

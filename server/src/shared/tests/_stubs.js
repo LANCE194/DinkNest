@@ -10,8 +10,11 @@ const STUBS = {
   bcryptjs: { hash: async s => 'h:' + s, compare: async (a, b) => b === 'h:' + a },
   'sanitize-html': s => String(s).replace(/<[^>]*>/g, ''), dotenv: { config() {} }, helmet: noop, cors: noop,
   'express-rate-limit': () => noop(), multer: Object.assign(() => ({ single: () => noop() }), { memoryStorage: () => ({}) }),
-  otplib: { authenticator: { options: {}, check: () => true, generateSecret: () => 'SECRET', keyuri: () => 'otpauth://x' } },
+  otplib: { verifySync: () => ({ valid: true }), generateSecret: () => 'SECRET', generateURI: () => 'otpauth://x' },
   ws: { WebSocketServer: class {} }, nodemailer: { createTransport: () => ({}) }, exceljs: {}, pdfkit: class {},
 };
 const orig = Module._load;
 Module._load = function (request, ...rest) { if (request in STUBS && !have(request)) return STUBS[request]; return orig.call(this, request, ...rest); };
+
+// Tests must never pick up the real Super Admin login from .env (dotenv keeps values that are already set, even empty ones).
+if (process.env.NODE_TEST_CONTEXT || process.argv.includes('--test')) { process.env.SUPER_ADMIN_EMAIL = ''; process.env.SUPER_ADMIN_INITIAL_PASSWORD = ''; }

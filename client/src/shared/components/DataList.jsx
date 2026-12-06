@@ -9,7 +9,7 @@ export default function DataList({ items, loading, error, onRetry, renderItem, s
   const chips = filters.filter(f => values[f.name]).map(f => ({ f, label: (f.options.find(o => (o.value ?? o) === values[f.name]) || {}).label || values[f.name] }));
   return <div className="space-y-4">
     {(onSearch || filters.length > 0) && <div className="flex flex-col sm:flex-row gap-3">
-      {onSearch && <div className="flex-1 relative"><Search size={18} className="absolute left-3 top-3.5 muted" aria-hidden="true" /><input aria-label={search?.label || 'Search'} value={search?.value || ''} onChange={e => onSearch(e.target.value)} placeholder={search?.placeholder || 'Search'} className="w-full min-h-tap rounded-card border line surface pl-10 pr-3" /></div>}
+      {onSearch && <div className="flex-1 relative"><span className="search-icon absolute left-2 top-1/2 -translate-y-1/2"><Search size={16} aria-hidden="true" /></span><input aria-label={search?.label || 'Search'} value={search?.value || ''} onChange={e => onSearch(e.target.value)} placeholder={search?.placeholder || 'Search'} className="search-input w-full min-h-tap border line surface pl-11 pr-4" /></div>}
       {filters.map(f => <FormField key={f.name} label="" aria-label={f.label} options={f.options} placeholder={f.label} value={values[f.name] || ''} onChange={e => onFilter(f.name, e.target.value)} className="sm:w-48" />)}
     </div>}
     {chips.length > 0 && <div className="flex flex-wrap gap-2">{chips.map(({ f, label }) => <button key={f.name} type="button" onClick={() => onFilter(f.name, '')} className="min-h-tap inline-flex items-center gap-2 rounded-full border line px-3 surface">{f.label}: {label}<span aria-hidden="true">x</span><span className="sr-only">Remove filter</span></button>)}</div>}

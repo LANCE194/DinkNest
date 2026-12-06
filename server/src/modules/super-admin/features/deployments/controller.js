@@ -1,6 +1,8 @@
 const s = require('./service');
 const { wrap } = require('../../../../shared/utils');
 exports.queue = wrap(async (req, res) => res.json(await s.queue()));
+exports.clubs = wrap(async (req, res) => res.json(await s.clubs()));
+exports.setLink = wrap(async (req, res) => res.json(await s.setLink(req.params.id, req.body.slug, req)));
 exports.history = wrap(async (req, res) => res.json(await s.history()));
 exports.preview = wrap(async (req, res) => res.json(await s.preview(req.params.id)));
 exports.approve = wrap(async (req, res) => res.json(await s.act('approve', req.params.id, req.body.note, req)));

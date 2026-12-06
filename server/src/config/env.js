@@ -1,7 +1,8 @@
-require('dotenv').config({ path: require('path').join(__dirname, '../../../.env') });
-require('dotenv').config();
 const path = require('path');
 const root = path.join(__dirname, '../../..');
+require('dotenv').config({ path: path.join(root, '.env.local') });
+require('dotenv').config({ path: path.join(root, '.env') });
+require('dotenv').config();
 const e = process.env;
 module.exports = {
   root,
@@ -9,6 +10,11 @@ module.exports = {
   dev: process.argv.includes('--dev') || e.DEV === 'true',
   port: Number(e.PORT || 4000),
   databaseFile: e.DATABASE_FILE === ':memory:' ? ':memory:' : path.resolve(root, e.DATABASE_FILE || 'data/dinknest.db'), // SQLite file, created automatically. Use :memory: for tests.
+  tursoDatabaseUrl: e.TURSO_DATABASE_URL || '',
+  tursoAuthToken: e.TURSO_AUTH_TOKEN || '',
+  isVercel: e.VERCEL === '1',
+  cronSecret: e.CRON_SECRET || '',
+  blobReadWriteToken: e.BLOB_READ_WRITE_TOKEN || '',
   defaultClubHosts: (e.DEFAULT_CLUB_HOSTS || '').split(',').map(host => host.trim()).filter(Boolean),
   multiClubEnabled: e.MULTICLUB_ENABLED === 'true',
   clubSubdomainBaseDomain: e.CLUB_SUBDOMAIN_BASE_DOMAIN || '',

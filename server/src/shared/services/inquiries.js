@@ -13,5 +13,5 @@ async function submit(b) {
   return rows[0];
 }
 const list = async ({ handled = null } = {}) => (await query('SELECT * FROM inquiries WHERE ($1::boolean IS NULL OR handled=$1::boolean) ORDER BY created_at DESC LIMIT 200', [handled])).rows;
-const markHandled = async (id, userId, handled = true) => (await query('UPDATE inquiries SET handled=$2, handled_by=$3 WHERE id=$1 RETURNING *', [id, handled, userId])).rows[0];
+const markHandled = async (id, userId, handled = true) => { const { rows } = await query('UPDATE inquiries SET handled=$2, handled_by=$3 WHERE id=$1 RETURNING *', [id, handled, userId]); if (!rows[0]) throw new HttpError(404, 'We could not find that message.'); return rows[0]; };
 module.exports = { submit, list, markHandled };

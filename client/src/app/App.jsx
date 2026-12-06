@@ -9,6 +9,7 @@ import { realtime } from '../shared/lib/realtime';
 import { SA_PATH } from './portals';
 const PlayerHome = lazy(() => import('../portals/player/layout/PlayerHome'));
 const GuestLayout = lazy(() => import('../portals/guest/layout/GuestLayout'));
+const ClubSiteLayout = lazy(() => import('../portals/guest/layout/GuestLayout').then(m => ({ default: m.ClubSiteLayout })));
 const AuthLayout = lazy(() => import('../portals/auth/layout/AuthLayout'));
 const PlayerLoginPage = lazy(() => import('../portals/auth/features/player-login/pages/PlayerLoginPage.jsx'));
 const ActivationPage = lazy(() => import('../portals/auth/features/activation/pages/ActivationPage.jsx'));
@@ -29,6 +30,7 @@ export default function App() {
       <Route path="/referee/*" element={<Portal slug="coach-referee" roles={['coach_referee']} base="/referee" loginPath="/team-access" />} />
       <Route path="/admin/*" element={<Portal slug="admin" roles={['admin', 'super_admin']} base="/admin" loginPath="/team-access" />} />
       {SA_PATH && <Route path={`/${SA_PATH}/console/*`} element={<Portal slug="super-admin" roles={['super_admin']} base={`/${SA_PATH}/console`} loginPath={`/${SA_PATH}`} />} />}
+      <Route path="/club/:slug/*" element={<ClubSiteLayout />} />
       <Route path="/*" element={<GuestLayout />} />
     </Routes></Suspense></SessionProvider></ToastProvider></PrefsProvider></BrowserRouter>;
 }

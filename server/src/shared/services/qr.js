@@ -18,6 +18,6 @@ async function update(id, b, file, userId) {
   const { rows } = await query('UPDATE payment_qr_codes SET provider=$2, account_name=$3, account_number=$4, image_path=COALESCE($5, image_path), enabled=$6, uploaded_by=$7, updated_at=now() WHERE id=$1 AND archived_at IS NULL RETURNING *', [id, b.provider, cleanText(b.account_name, 80), cleanText(b.account_number, 60), file ? file.path : null, b.enabled !== 'false' && b.enabled !== false, userId]);
   if (!rows[0]) throw new HttpError(404, 'We could not find that QR code.'); return rows[0];
 }
-const setEnabled = async (id, enabled) => (await query('UPDATE payment_qr_codes SET enabled=$2, updated_at=now() WHERE id=$1 RETURNING *', [id, enabled])).rows[0];
+const setEnabled = async (id, enabled) => { const { rows } = await query('UPDATE payment_qr_codes SET enabled=$2, updated_at=now() WHERE id=$1 AND archived_at IS NULL RETURNING *', [id, enabled]); if (!rows[0]) throw new HttpError(404, 'We could not find that QR code.'); return rows[0]; };
 const archive = async id => { await query('UPDATE payment_qr_codes SET archived_at=now(), enabled=false WHERE id=$1', [id]); };
 module.exports = { list, create, update, setEnabled, archive };
