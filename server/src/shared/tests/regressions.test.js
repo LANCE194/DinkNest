@@ -180,3 +180,40 @@ test('the main DinkNest website always uses the brand palette, even if an old pi
   assert.deepEqual((await site.mainSiteConfig()).config.theme, site.DEFAULT_CONFIG.theme);
   assert.deepEqual((await site.siteFor({ query: {} })).config.theme, site.DEFAULT_CONFIG.theme);
 });
+
+test('security: coaches can only confirm players inside their assigned level range', async () => {
+  const coach = await U('coach@dinknest.test'); const svc = require('../../modules/coach-referee/features/assigned-players/service');
+  await query('UPDATE referee_profiles SET level_min=1.0, level_max=2.5 WHERE user_id=$1', [coach.id]);
+  await assert.rejects(svc.verify(p1.pid, coach, 'try'), e => e.status === 404); // player1 is rated 3.2: outside the range
+  assert.equal((await query('SELECT level_verified FROM players WHERE id=$1', [p1.pid])).rows[0].level_verified ? 'changed' : 'unchanged', 'unchanged');
+  await query('UPDATE referee_profiles SET level_min=3.0, level_max=4.0 WHERE user_id=$1', [coach.id]);
+  assert.equal((await svc.verify(p1.pid, coach, 'ok')).ok, true);
+});
+
+test('security: tokens only work from the Authorization header, and sessions expire after 24 hours', async () => {
+  const { auth } = require('../../middleware/auth'); const sessions = S('session');
+  const u = (await query('SELECT * FROM users WHERE email=$1', ['player1@dinknest.test'])).rows[0];
+  const s = await sessions.create(u, { headers: {}, club: { id: DEFAULT_CLUB_ID } });
+  const run = extra => new Promise(res => { const req = { headers: {}, query: {}, originalUrl: '/api/auth/me', club: { id: DEFAULT_CLUB_ID }, ...extra }; auth(req, {}, () => { extra.user = req.user; res(); }); });
+  const asHeader = { headers: { authorization: `Bearer ${s.token}` } }; await run(asHeader); assert.ok(asHeader.user, 'header token signs in');
+  const inUrl = { query: { token: s.token } }; await run(inUrl); assert.equal(inUrl.user, undefined, 'URL token is ignored');
+  await query(`UPDATE sessions SET created_at=$2 WHERE id=$1`, [s.sessionId, new Date(Date.now() - 25 * 3600000)]);
+  const old = { headers: { authorization: `Bearer ${s.token}` } }; await run(old); assert.equal(old.user, undefined, 'a 25-hour-old session is refused');
+});
+
+test('security: common and over-long passwords are refused', () => {
+  const { passwordProblem } = require('../utils');
+  assert.match(passwordProblem('Password123'), /too common/); assert.match(passwordProblem('pickleball1'), /too common/);
+  assert.match(passwordProblem('a1' + 'x'.repeat(80)), /72 characters/);
+  assert.equal(passwordProblem('Court-7-Sunrise'), null);
+});
+
+test('security: a bad WebSocket frame closes that connection without crashing the server', async () => {
+  const http = require('http'); const WS = require('ws'); const gateway = require('../../realtime/gateway');
+  const server = http.createServer(); gateway.attach(server); await new Promise(r => server.listen(0, r));
+  const url = `ws://localhost:${server.address().port}/ws`;
+  const big = new WS(url); await new Promise(r => big.on('open', r)); big.send('x'.repeat(40000));
+  assert.equal(await new Promise(r => big.on('close', r)), 1009);
+  const after = new WS(url); const hello = await new Promise((r, j) => { after.on('message', m => r(JSON.parse(m))); after.on('error', j); });
+  assert.equal(hello.event, 'hello'); after.close(); await new Promise(r => server.close(r));
+});

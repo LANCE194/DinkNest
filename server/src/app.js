@@ -26,6 +26,7 @@ function createApp() {
   const app = express();
   app.set('trust proxy', 1);
   app.use(helmet({ crossOriginResourcePolicy: { policy: 'same-site' } }));
+  app.use((req, res, next) => { res.set('Permissions-Policy', 'camera=(self), microphone=(), geolocation=(), payment=(), usb=()'); next(); });
   app.use(cors({ origin: env.clientOrigin || false, credentials: false })); // same origin by default; tokens travel in the Authorization header, not cookies
   const errorAlerts = new Map();
   app.use('/api', (req, res, next) => {

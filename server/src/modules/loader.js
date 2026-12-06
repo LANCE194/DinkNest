@@ -18,7 +18,7 @@ function mountAll(app, { superAdminPath = '' } = {}) {
     for (const m of role.features) {
       const base = dir === 'auth' ? `/api/auth/${m.folder}` : `/api/${dir}/${m.folder}`;
       const chain = [];
-      if (dir === 'super-admin') base && chain.push(requireAuth, requireRole(['super_admin']));
+      if (dir === 'super-admin') chain.push(requireAuth, requireRole(['super_admin']));
       else if (dir !== 'auth' && dir !== 'guest') chain.push(requireAuth, requireRole(m.roles || role.roles));
       if (m.featureKey) chain.push(requireFeature(m.featureKey));
       if (dir === 'auth' && m.folder === 'super-admin-login') {

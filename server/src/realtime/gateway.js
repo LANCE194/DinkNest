@@ -2,6 +2,7 @@
 // Channels: public:availability | role:<role> | user:<id> | session:<id> | global:features
 const { WebSocketServer } = require('ws');
 const { query } = require('../config/db');
+const env = require('../config/env');
 const { sha256 } = require('../shared/utils');
 const { normalizeHost, resolveClubFromHost } = require('../shared/services/tenant');
 let wss = null; let version = 0;
@@ -21,9 +22,18 @@ function canSubscribe(user, channel) {
 }
 async function resolveUser(token, clubId) {
   if (!token) return null;
-  const { rows } = await query(`SELECT s.id AS sid, u.id, u.role, u.status FROM sessions s JOIN users u ON u.id=s.user_id
+  const { rows } = await query(`SELECT s.id AS sid, s.created_at AS session_created_at, u.id, u.role, u.status FROM sessions s JOIN users u ON u.id=s.user_id
     WHERE s.token_hash=$1 AND s.club_id=$2 AND s.revoked_at IS NULL AND (u.role='super_admin' OR u.club_id=$2)`, [sha256(token), clubId]);
+  if (rows[0] && Date.now() - new Date(rows[0].session_created_at).getTime() > 24 * 3600000) return null; // same absolute lifetime as the API
   return rows[0] && rows[0].status === 'active' ? { id: rows[0].id, role: rows[0].role, sessionId: rows[0].sid } : null;
+}
+function originAllowed(origin, host) {
+  if (!origin) return true; // non-browser clients send no Origin; they still need a valid token for anything private
+  try {
+    const o = new URL(origin);
+    if (normalizeHost(o.host) === host) return true;
+    return Boolean(env.clientOrigin) && o.origin === new URL(env.clientOrigin).origin;
+  } catch { return false; }
 }
 function rejectUpgrade(socket, status = 403) {
   if (socket.destroyed) return;
@@ -32,13 +42,15 @@ function rejectUpgrade(socket, status = 403) {
   socket.destroy();
 }
 function attach(server) {
-  wss = new WebSocketServer({ noServer: true });
+  wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 }); // messages are tiny JSON; refuse large frames
   server.on('upgrade', (req, socket, head) => {
+    socket.on('error', () => socket.destroy()); // a reset during the handshake must not crash the server
     let url;
     try { url = new URL(req.url, 'http://localhost'); } catch { return rejectUpgrade(socket); }
     if (url.pathname !== '/ws') return;
     const host = normalizeHost(req.headers.host || '');
     if (!host) return rejectUpgrade(socket);
+    if (!originAllowed(req.headers.origin, host)) return rejectUpgrade(socket); // blocks other websites opening a socket in a visitor's browser
     resolveClubFromHost(host).then(club => {
       if (!club) return rejectUpgrade(socket);
       wss.handleUpgrade(req, socket, head, ws => wss.emit('connection', ws, req, club));
@@ -63,6 +75,8 @@ function attach(server) {
       if (m.type === 'ping') ws.send(JSON.stringify({ event: 'pong', at: new Date().toISOString() }));
     });
     ws.on('close', () => clients.delete(c));
+    // A bad or oversized frame raises 'error' on this socket. Without a handler it would crash the whole server.
+    ws.on('error', () => { clients.delete(c); try { ws.terminate(); } catch { /* already closed */ } });
   });
   // feature changes can also switch realtime off; polling endpoints exist for the UI fallback
 }

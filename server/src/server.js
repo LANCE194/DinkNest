@@ -1,6 +1,8 @@
 // ONE process runs everything: the database (a single SQLite file), the API, live updates, and the web app.
 //   npm start       production: builds the web app once if needed, then serves it on the same port as the API
 //   npm run dev     development: same server, with the web app reloading as you edit
+// A stray rejected promise is logged instead of stopping the whole server (Node 22 would exit).
+process.on('unhandledRejection', error => console.error('Unhandled promise rejection:', error));
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
