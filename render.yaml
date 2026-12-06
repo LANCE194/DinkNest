@@ -1,0 +1,51 @@
+# One-click deploy on Render (Blueprint). Render > New > Blueprint > choose this repository,
+# or use the "Deploy to Render" button in README.md.
+# One always-on Node server: website + API + live updates + background jobs on the same address.
+# The database file and uploaded files live on the persistent disk at /var/data, so a paid plan is required.
+services:
+  - type: web
+    name: dinknest
+    runtime: node
+    plan: starter
+    region: singapore
+    branch: main
+    autoDeploy: true
+    # --include=dev is required: NODE_ENV=production would otherwise skip Vite and the build fails.
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    disk:
+      name: dinknest-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: TZ
+        value: Asia/Manila
+      - key: DATABASE_FILE
+        value: /var/data/dinknest.db
+      - key: STORAGE_DIR
+        value: /var/data/storage
+      - key: SEED_DEMO_DATA
+        value: "false"
+      - key: MULTICLUB_ENABLED
+        value: "false"
+      - key: TOTP_ISSUER
+        value: DinkNest
+      # Render asks for these when the Blueprint is created (values are never stored in this file).
+      - key: SUPER_ADMIN_EMAIL
+        sync: false
+      - key: SUPER_ADMIN_INITIAL_PASSWORD   # 8+ characters with a letter and a number
+        sync: false
+      - key: SUPER_ADMIN_PATH               # long random text; login page is https://<address>/<this>
+        sync: false
+      - key: VITE_SUPER_ADMIN_PATH          # exactly the same value as SUPER_ADMIN_PATH (used by the build)
+        sync: false
+      - key: SUPER_ADMIN_SECOND_FACTOR      # totp (authenticator app, recommended) or none
+        sync: false
+# Optional, add later under Environment if needed:
+#   TURSO_DATABASE_URL, TURSO_AUTH_TOKEN          use a Turso database instead of the disk file
+#   SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, MAIL_FROM   send real emails
+#   SMS_PROVIDER=twilio, TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER or TWILIO_MESSAGING_SERVICE_SID
+#   DEFAULT_CLUB_HOSTS                            your Render address and own domain, comma-separated

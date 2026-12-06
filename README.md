@@ -27,6 +27,12 @@ SEED_DEMO_DATA=true                 # development only: demo accounts for every 
 - Production: run `npm install`, `npm run build`, then `npm start` behind HTTPS (for example Caddy or nginx proxying one port, WebSocket path `/ws` included). A daily `npm run jobs` is an optional safety net (the server also runs its own timers).
 - Moving to another machine: copy the project folder with `data/`. That is the whole system.
 
+### Deploy to Render (one click)
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/LANCE194/DinkNest)
+
+`render.yaml` sets up one always-on web service (Starter plan, Singapore) with a 1 GB disk at `/var/data` for the database file and uploads. Render asks for the Super Admin email, password, private path (`SUPER_ADMIN_PATH` and the same value in `VITE_SUPER_ADMIN_PATH`) and second factor (`totp` or `none`). Then open `/api/health` to check. Full steps: `docs/DinkNest-Render-Deployment-Guide.pdf`.
+
 ### Deploy to Vercel (serverless API + Turso + private Blob)
 
 Vercel hosts both the Vite site and Express API (`api/[...path].js`). The production API uses Turso/libSQL instead of a writable local SQLite file, and private Vercel Blob for uploaded files and backup archives. WebSockets are unavailable in Vercel Functions, so the app uses polling there. The deployment stays on Vercel without a separate paid API host.
