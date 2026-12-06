@@ -28,6 +28,10 @@ module.exports = {
   tursoDatabaseUrl: e.TURSO_DATABASE_URL || '',
   tursoAuthToken: e.TURSO_AUTH_TOKEN || '',
   isVercel: e.VERCEL === '1',
+  // The database is remote (Turso), so backups work on database rows instead of a local SQLite file.
+  remoteData: e.VERCEL === '1' || Boolean(e.TURSO_DATABASE_URL),
+  // Uploaded files: Vercel Blob on Vercel; inside the Turso database when Turso is used elsewhere (e.g. Render, no disk needed); else the disk.
+  fileStorage: e.VERCEL === '1' ? 'blob' : e.TURSO_DATABASE_URL && e.FILE_STORAGE !== 'disk' ? 'database' : 'disk',
   cronSecret: e.CRON_SECRET || '',
   blobReadWriteToken: e.BLOB_READ_WRITE_TOKEN || '',
   defaultClubHosts: (e.DEFAULT_CLUB_HOSTS || '').split(',').map(host => host.trim()).filter(Boolean),

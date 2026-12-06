@@ -33,7 +33,7 @@ function archiveName(kind) {
 }
 
 function writeArchive(name, buffer) {
-  if (env.isVercel) return fileStorage.put(`backups/${name}`, buffer, 'application/gzip').then(() => `backups/${name}`);
+  if (env.remoteData) return fileStorage.put(`backups/${name}`, buffer, 'application/gzip').then(() => `backups/${name}`);
   const target = path.join(backupDir(), name);
   const temporary = `${target}.${crypto.randomUUID()}.tmp`;
   fs.writeFileSync(temporary, buffer, { flag: 'wx' });
@@ -47,7 +47,7 @@ function makeArchive(payload) {
 
 async function remoteSchemaSignature(client = { query }) {
   const { rows } = await client.query(`SELECT type, name, tbl_name, sql FROM sqlite_master
-    WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY type, name`);
+    WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' AND tbl_name <> '_stored_files' ORDER BY type, name`); // uploaded files are packed separately
   return rows.map(row => [row.type, row.name, row.tbl_name, row.sql]);
 }
 
@@ -362,7 +362,7 @@ function clubTables(database) {
 
 async function makeClubArchive(req) {
   requireRole(req, 'admin');
-  if (env.isVercel) return createRemoteClubArchive(req);
+  if (env.remoteData) return createRemoteClubArchive(req);
   const clubId = req.user && req.user.clubId;
   if (!clubId) throw new HttpError(403, 'An Admin club is required to export this backup.', 'CLUB_REQUIRED');
   return withExclusiveConnection(async database => {
@@ -403,7 +403,7 @@ async function createClub(req) {
 
 async function createFull(req) {
   requireRole(req, 'super_admin');
-  if (env.isVercel) {
+  if (env.remoteData) {
     const result = await createRemoteFullArchive();
     await audit(req, 'backup.full_export', 'backup', result.name);
     return result;
@@ -441,7 +441,7 @@ function validateArchiveName(name) {
 
 function archivePath(name) {
   validateArchiveName(name);
-  if (env.isVercel) return `backups/${name}`;
+  if (env.remoteData) return `backups/${name}`;
   const file = path.join(backupDir(), name);
   if (!fs.existsSync(file) || !fs.statSync(file).isFile()) throw new HttpError(404, 'Backup not found.');
   return file;
@@ -449,14 +449,14 @@ function archivePath(name) {
 
 async function sendArchive(res, name) {
   const file = archivePath(name);
-  if (env.isVercel) return fileStorage.send(res, file, { downloadName: name });
+  if (env.remoteData) return fileStorage.send(res, file, { downloadName: name });
   return new Promise((resolve, reject) => {
     res.download(file, name, error => error ? reject(error) : resolve());
   });
 }
 
 async function listFull() {
-  if (env.isVercel) {
+  if (env.remoteData) {
     return (await fileStorage.list('backups/'))
       .map(file => {
         const name = file.pathname.slice('backups/'.length);
@@ -475,7 +475,7 @@ async function listFull() {
 }
 
 async function cleanupTemporaryUploads() {
-  if (!env.isVercel) return 0;
+  if (!env.remoteData) return 0;
   const expireBefore = Date.now() - 24 * 60 * 60 * 1000;
   const uploads = (await fileStorage.list('backups/imports/'))
     .filter(file => new Date(file.uploadedAt).getTime() < expireBefore);
@@ -570,7 +570,7 @@ async function importClub(req, buffer) {
   requireRole(req, 'super_admin');
   const payload = decodeArchive(buffer, 'club');
   validateClubPayload(payload);
-  if (env.isVercel) return importRemoteClub(req, payload);
+  if (env.remoteData) return importRemoteClub(req, payload);
   const importedFiles = payload.files;
   let installed;
   let result;
@@ -754,7 +754,7 @@ async function importRemoteFull(req, buffer) {
 
 async function importFull(req, buffer) {
   requireRole(req, 'super_admin');
-  if (env.isVercel) return importRemoteFull(req, buffer);
+  if (env.remoteData) return importRemoteFull(req, buffer);
   if (env.databaseFile === ':memory:') throw new HttpError(409, 'A memory database cannot be restored.');
   const isLegacyDatabase = Buffer.isBuffer(buffer) && buffer.subarray(0, 16).toString('ascii') === 'SQLite format 3\0';
   const payload = isLegacyDatabase

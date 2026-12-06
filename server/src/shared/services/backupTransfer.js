@@ -23,7 +23,7 @@ async function findAttachment(userId, attachmentId) {
   }
   const file = path.resolve(env.storageDir, ...attachment.storage_path.split('/'));
   const root = path.resolve(env.storageDir) + path.sep;
-  if (!file.startsWith(root) || (!env.isVercel && (!fs.existsSync(file) || !fs.statSync(file).isFile()))) {
+  if (!file.startsWith(root) || (!env.remoteData && (!fs.existsSync(file) || !fs.statSync(file).isFile()))) {
     throw new HttpError(404, 'Attachment not found.', 'ATTACHMENT_NOT_FOUND');
   }
   return { ...attachment, file, storagePath: attachment.storage_path };
@@ -108,5 +108,5 @@ exports.clubBackupAttachment = async (user, attachmentId) => {
   if (attachment.kind !== 'club_backup' || !archiveName(attachment.file_name)) {
     throw new HttpError(422, 'This chat attachment is not a DinkNest club backup.', 'INVALID_BACKUP');
   }
-  return env.isVercel ? fileStorage.readBuffer(attachment.storagePath) : fs.readFileSync(attachment.file);
+  return env.remoteData ? fileStorage.readBuffer(attachment.storagePath) : fs.readFileSync(attachment.file);
 };

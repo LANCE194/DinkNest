@@ -87,7 +87,7 @@ test('Super Admin full backup restores database and preserves a pre-restore safe
 
 test('Vercel backup paths serialize and restore database rows and private files', async () => {
   const original = {
-    isVercel: env.isVercel,
+    isVercel: env.isVercel, remoteData: env.remoteData,
     put: fileStorage.put,
     list: fileStorage.list,
     readBuffer: fileStorage.readBuffer,
@@ -106,7 +106,7 @@ test('Vercel backup paths serialize and restore database rows and private files'
     return Buffer.from(blobs.get(pathname));
   };
   fileStorage.remove = async pathname => blobs.delete(pathname);
-  env.isVercel = true;
+  env.isVercel = true; env.remoteData = true;
   try {
     const clubId = adminReq.user.clubId;
     const key = 'vercel_backup_test';
@@ -133,7 +133,7 @@ test('Vercel backup paths serialize and restore database rows and private files'
     assert.equal(clubRestore.clubId, clubId);
     assert.equal((await query('SELECT value FROM settings WHERE club_id=$1 AND key=$2', [clubId, key])).rows[0].value, 'before');
   } finally {
-    env.isVercel = original.isVercel;
+    env.isVercel = original.isVercel; env.remoteData = original.remoteData;
     fileStorage.put = original.put;
     fileStorage.list = original.list;
     fileStorage.readBuffer = original.readBuffer;

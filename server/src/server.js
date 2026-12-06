@@ -39,7 +39,7 @@ async function serveClient(app) {
 }
 
 async function main() {
-  migrate();                                   // creates data/dinknest.db on first run, keeps it up to date after
+  await migrate();                             // creates the database tables on first run (SQLite file or Turso), keeps them up to date after
   await siteSvc.ensureBase();
   if (env.seedDemo) { await seedDemo(); console.log('Demo accounts ready (password Demo1234).'); }
   const synced = await ensureSyncedOnce();       // applies SUPER_ADMIN_EMAIL + SUPER_ADMIN_INITIAL_PASSWORD when they are new or changed
