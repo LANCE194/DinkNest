@@ -304,3 +304,22 @@ svg.lucide { flex: 0 0 auto; stroke-width: 1.75; stroke-linecap: round; stroke-l
 .app-sidebar .sidebar-active-indicator::before { content: ''; position: absolute; left: 0; top: 9px; bottom: 9px; width: 3px; border-radius: 3px; background: #C8DB6E; }
 /* confetti after a booking or payment succeeds */
 .confetti-canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 9999; }
+
+/* ---- dark top bar + side menu on the main DinkNest website and sign-in pages, dark phone "More" menu in the app ---- */
+.app-topbar.site-dark-bar, .auth-topbar { background: var(--shell-bg); color: var(--shell-text); border-color: var(--shell-line); }
+.site-dark-bar .nav-item:hover { background: var(--shell-hover); }
+.site-dark-bar .nav-item[aria-current='page'] { color: var(--shell-active-text) !important; }
+.site-dark-bar .button-polish.bg-white { background: transparent; color: var(--shell-text); border-color: rgba(255, 255, 255, 0.28); }
+.site-dark-bar .button-polish.bg-white:hover { background: var(--shell-hover); }
+.site-dark-bar :focus-visible, .auth-topbar :focus-visible, .drawer-dark :focus-visible { outline-color: #C8DB6E; }
+.drawer-panel.drawer-dark { background: var(--shell-bg); color: var(--shell-text); border-color: var(--shell-line); }
+.drawer-dark .line { border-color: var(--shell-line); }
+.drawer-dark .muted { color: var(--shell-muted); }
+.drawer-dark h2 { color: var(--shell-text); }
+.drawer-dark a, .drawer-dark .sidebar-link { color: var(--shell-muted) !important; }
+.drawer-dark a:hover, .drawer-dark .sidebar-link:hover, .drawer-dark .hover\:bg-black\/5:hover { background: var(--shell-hover) !important; color: var(--shell-text) !important; }
+.drawer-dark .sidebar-link-active, .drawer-dark a[aria-current='page'] { color: var(--shell-active-text) !important; background: var(--shell-active); }
+.drawer-dark .text-court { color: var(--shell-active-text); }
+.drawer-dark .bg-court\/15 { background: rgba(200, 219, 110, 0.16); }
+.drawer-dark .button-polish { color: var(--shell-text); }
+.drawer-dark .button-polish.bg-white { background: transparent; border-color: rgba(255, 255, 255, 0.28); }
