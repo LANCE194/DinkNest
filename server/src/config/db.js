@@ -18,7 +18,7 @@ if (remote) {
   driver = 'turso';
 } else {
   if (env.isVercel) throw new Error('Set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN for the Vercel API deployment.');
-  try { Database = require('better-sqlite3'); } catch { driver = 'node:sqlite'; ({ DatabaseSync: Database } = require('node:sqlite')); } // built-in fallback (Node 22+) when the package is not installed
+  Database = require('better-sqlite3'); // the local database driver (no fallback: a failed install shows up at once)
   if (env.databaseFile !== ':memory:') fs.mkdirSync(path.dirname(env.databaseFile), { recursive: true });
   db = new Database(env.databaseFile);
   for (const p of ['journal_mode = WAL', 'foreign_keys = ON', 'busy_timeout = 5000', 'synchronous = NORMAL']) db.exec(`PRAGMA ${p}`);

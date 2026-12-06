@@ -1,11 +1,4 @@
-let Database;
-let usingNodeSqlite = false;
-try {
-  Database = require('better-sqlite3');
-} catch {
-  usingNodeSqlite = true;
-  ({ DatabaseSync: Database } = require('node:sqlite'));
-}
+const Database = require('better-sqlite3');
 const { createClient } = require('@libsql/client');
 const env = require('../config/env');
 
@@ -17,9 +10,7 @@ async function migrateToTurso() {
   }
   if (env.databaseFile === ':memory:') throw new Error('DATABASE_FILE must point to the existing SQLite database file.');
 
-  const source = usingNodeSqlite
-    ? new Database(env.databaseFile, { readOnly: true })
-    : new Database(env.databaseFile, { readonly: true, fileMustExist: true });
+  const source = new Database(env.databaseFile, { readonly: true, fileMustExist: true });
   const target = createClient({ url: env.tursoDatabaseUrl, authToken: env.tursoAuthToken });
   try {
     const existing = await target.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'");
