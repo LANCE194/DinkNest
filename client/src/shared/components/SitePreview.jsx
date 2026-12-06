@@ -30,6 +30,7 @@ export default function SitePreview({
   isLive = false,
   clubId,
   linkBase = '',
+  framed = false, // inside a DevicePreview: fill the device screen; layout follows that screen's width
 }) {
   const theme = config.theme || {};
   const template = ['classic', 'sporty', 'minimal'].includes(config.template) ? config.template : 'classic';
@@ -54,13 +55,14 @@ export default function SitePreview({
     '--site-link-color': link,
     '--site-heading-font': headingFont,
     '--site-body-font': `'${theme.bodyFont || 'Inter'}', Inter, system-ui, sans-serif`,
-    width: isLive ? '100%' : canvasWidth,
-    maxWidth: isLive ? 'none' : '100%',
+    width: isLive || framed ? '100%' : canvasWidth,
+    maxWidth: isLive || framed ? 'none' : '100%',
+    minHeight: framed ? '100%' : undefined,
     backgroundColor: background,
     color: foreground,
     fontFamily: `'${theme.bodyFont || 'Inter'}', Inter, system-ui, sans-serif`,
   };
-  const titleSize = width === 'mobile' ? '1.9rem' : width === 'tablet' ? '2.4rem' : 'clamp(2.3rem, 4.5vw, 3.4rem)';
+  const titleSize = framed ? 'clamp(1.9rem, 4.5vw, 3.4rem)' : width === 'mobile' ? '1.9rem' : width === 'tablet' ? '2.4rem' : 'clamp(2.3rem, 4.5vw, 3.4rem)';
 
   const hero = content => {
     const withImage = !!content.image;
@@ -91,7 +93,7 @@ export default function SitePreview({
   const cardStyle = template === 'sporty' ? { borderTopColor: accent } : undefined;
 
   return <div
-    className={`site-renderer site-renderer--${template} ${isLive ? 'guest-home' : 'mx-auto overflow-hidden rounded-xl border line'}`}
+    className={`site-renderer site-renderer--${template} ${isLive ? 'guest-home' : framed ? 'site-renderer--framed' : 'mx-auto overflow-hidden rounded-xl border line'}`}
     style={style}
     data-template={template}
   >
@@ -102,7 +104,8 @@ export default function SitePreview({
       </strong>
       <span className="flex-1" />
       {menu.map(([key, label]) => <span key={key} className="hidden text-xs md:inline" style={{ opacity: 0.8 }}>{label}</span>)}
-      <span className="rounded-lg px-3 py-1.5 text-sm font-semibold" style={ctaStyle}>Book Now</span>
+      <span className="rounded-lg px-3 py-1.5 text-sm font-semibold whitespace-nowrap" style={ctaStyle}>Book Now</span>
+      <span className="md:hidden text-xl leading-none" aria-hidden="true" style={{ opacity: 0.8 }}>☰</span>
     </div>}
 
     {config.sections.filter(section => section.visible && (isLive ? section.kind !== 'footer' : true)).map(section => {
