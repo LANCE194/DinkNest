@@ -7,10 +7,10 @@ const e = process.env;
 const fs = require('fs');
 // Use the configured folder if it can be written; otherwise fall back to the project's data folder with a loud warning,
 // so the server still starts (e.g. Render without a disk at /var/data). Data in the fallback folder is lost on redeploy there.
-function writableDir(dir, fallback, label) {
+function writableDir(dir, fallback, label, quiet = false) {
   if (e.VERCEL === '1') return dir; // Vercel uses Turso and Blob; its file system is read-only
   try { fs.mkdirSync(dir, { recursive: true }); fs.accessSync(dir, fs.constants.W_OK); return dir; } catch (err) {
-    console.warn(`WARNING: cannot write ${label} folder ${dir} (${err.code || err.message}). Using ${fallback} instead.`
+    if (!quiet) console.warn(`WARNING: cannot write ${label} folder ${dir} (${err.code || err.message}). Using ${fallback} instead.`
       + ' On Render, attach a disk at that path (paid plan) or this data is lost on every deploy and restart.');
     fs.mkdirSync(fallback, { recursive: true }); return fallback;
   }
@@ -18,7 +18,9 @@ function writableDir(dir, fallback, label) {
 const configuredDb = e.DATABASE_FILE === ':memory:' ? ':memory:' : path.resolve(root, e.DATABASE_FILE || 'data/dinknest.db');
 const databaseFile = configuredDb === ':memory:' || e.TURSO_DATABASE_URL ? configuredDb
   : path.join(writableDir(path.dirname(configuredDb), path.join(root, 'data'), 'database'), path.basename(configuredDb));
-const storageDir = writableDir(path.resolve(root, e.STORAGE_DIR || 'data/storage'), path.join(root, 'data/storage'), 'storage');
+// With Turso (outside Vercel) uploaded files are kept in the database, so this folder holds nothing that must last: no warning.
+const filesInDatabase = Boolean(e.TURSO_DATABASE_URL) && e.FILE_STORAGE !== 'disk';
+const storageDir = writableDir(path.resolve(root, e.STORAGE_DIR || 'data/storage'), path.join(root, 'data/storage'), 'storage', filesInDatabase);
 module.exports = {
   root,
   isProd: e.NODE_ENV === 'production',
